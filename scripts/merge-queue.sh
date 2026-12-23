@@ -31,11 +31,13 @@ ask() { # problem, text, more text
 }
 
 output() { # links to failed jobs, one per line
-  local link log
+  local link log last=
   while read -r link; do
     log=$(gh run view --job "${link##*/}" --log-failed 2>/dev/null | cut -f3- |
-      sed -E 's/^[^ ]+Z ?//; s/\x1b\[[0-9;]*m//g; s/~~~~/~~~/g' | tail -n 40 | tail -c 4000) || true
-    if [ -n "$log" ]; then printf '%s\n' "$log"; fi
+      sed -E 's/^[^ ]+Z ?//; s/(\x1b|\^\[)\[[0-9;]*m//g; s/~~~~/~~~/g' |
+      sed -E '/^##\[group\]/,/^##\[endgroup\]/d; /^##\[error\]Process completed/d' | tail -n 40 | tail -c 4000) || true
+    if [ -n "$log" ] && [ "$log" != "$last" ]; then printf '%s\n' "$log"; fi
+    last=$log
   done <<<"$1"
 }
 

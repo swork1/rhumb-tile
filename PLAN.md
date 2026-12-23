@@ -39,7 +39,7 @@ A throwaway version, kept out of this repository, that turns the same open map d
 - trips and bytes needed for the first tile, and for a full screen;
 - time from downloaded bytes to ready to draw, in a desktop browser and on a phone;
 - total time on fast and on slow mobile internet;
-- time to find and read a tile from disk, first with nothing cached and then again (see [notes](NOTES.md));
+- time to find and read a tile from disk, first with nothing cached and then again;
 - file size, and memory used.
 
 **Continue only if all of these hold:**

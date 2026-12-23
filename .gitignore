@@ -1,0 +1,21 @@
+# Local caches and Blood build state
+.cache/
+.tmp/
+.blood/
+*.o
+
+# Tiles, logs, and benchmark data
+*.mbtiles
+*.pmtiles
+*.pbf
+*.mlt
+*.log
+bench/corpora/
+bench/results/
+
+# Editor and OS files
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/

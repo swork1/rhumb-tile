@@ -14,9 +14,10 @@ on:
 
 permissions: {}
 
-# One at a time, so two runs never merge at once.
+# One at a time, so two runs never merge at once. The others wait instead of being cancelled.
 concurrency:
   group: merge-queue
+  queue: max
 
 jobs:
   queue:

@@ -32,7 +32,7 @@ class MapFile:
         self.get, self.size = get, size
         head = self.read(0, HEAD)
         need(head[:4] == b"RHMB", "not a Rhumb file")
-        need(head[4] == 3, "not this format number")
+        need(head[4] == 12, "not this format number")
         text, tables, root, *rest = struct.unpack("<IIIddd", head[5:])
         need(text <= 2**20 and tables <= 2**20 and root <= 2**24, "description, tables or root page too long")
         need(all(0 <= v < 2**53 and v == int(v) for v in rest), "bad length")

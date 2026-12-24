@@ -1,6 +1,6 @@
 # Rhumb Tile, draft 0.12
 
-This is a draft. Anything in it may change, and files made with it may stop working. Format number: **3**.
+This is a draft. Anything in it may change, and files made with it may stop working. Format number: **12**. It is always the number of the draft: 12 for draft 0.12. Both go up only when the bytes of a file change.
 
 A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests, or asks a server for them. For a gentler start with pictures, read [README.md](README.md).
 
@@ -44,7 +44,7 @@ Sums with fractions are done in 64-bit floats, one step at a time in the order g
 | Bytes | What |
 | --- | --- |
 | 4 | `RHMB` |
-| `u8` | Format number, 3 |
+| `u8` | Format number, 12 |
 | `u32` | Length of the description |
 | `u32` | Length of the tables |
 | `u32` | Length of the root page |
@@ -679,7 +679,7 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 | At | Bytes | What |
 | --- | --- | --- |
 | 0 | `52 48 4d 42` | `RHMB` |
-| 4 | `03` | Format number 3 |
+| 4 | `0c` | Format number 12 |
 | 5 | `62 00 00 00` | The description has 98 bytes |
 | 9 | `3f 00 00 00` | The tables have 63 bytes |
 | 13 | `08 00 00 00` | The root page has 8 bytes |

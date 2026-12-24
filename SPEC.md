@@ -139,6 +139,14 @@ So the pieces for a tile follow from the landing zooms alone. For a tile at zoom
 
 Both ways give the same tile. A landing piece must hold the same layers, properties, features and texts in the same order as the growth piece does, because growth further in may lean on either one.
 
+### Choosing landing zooms
+
+A growth piece bundles a place with every place below it in its band. That shrinks the file, but a viewer that jumps, pans, or zooms into one spot downloads tiles it never draws.
+
+- **Online maps:** make every zoom a landing zoom and put every zoom above `min` in `fresh`, so a viewer fetches only what it asks for.
+- **Offline or smaller files:** if `max >= min + 2`, stop landing zooms at `max - 2` (with `fresh` up to `max - 2`), leaving just `max - 1` to `max` as one growth band.
+- **Avoid wide growth bands** unless viewers always download whole regions at once.
+
 Each piece has two halves, stored apart. The **drawing half** has the shapes and the properties that the map is drawn with. The **other half** has the other properties and the ids. The map's maker decides which properties go where, and may decide it by zoom. A viewer can draw with the first and get the second later.
 
 Each half has **lanes**. A layer is in the same lane in the whole map. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.

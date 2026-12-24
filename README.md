@@ -4,6 +4,8 @@
 
 A file format for vector maps, like the street maps you pan and zoom in a browser. The whole map is one file. Put it on any web storage that supports range requests and viewers can read it directly, with no tile server in between.
 
+> **Draft 0.11.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
+
 <table>
   <tr>
     <td align="center" valign="top" width="33%"><a href="https://github.com/swork1/rhumb-tile"><img src="https://raw.githubusercontent.com/swork1/rhumb-tile/main/assets/icon.svg" width="44" alt=""><br><b>Rhumb Tile</b></a><br>The map file format</td>
@@ -11,8 +13,6 @@ A file format for vector maps, like the street maps you pan and zoom in a browse
     <td align="center" valign="top" width="33%"><a href="https://github.com/swork1/rhumb-map"><img src="https://raw.githubusercontent.com/swork1/rhumb-map/main/assets/icon.svg" width="44" alt=""><br><b>Rhumb Map</b></a><br>Serves and draws the map</td>
   </tr>
 </table>
-
-> **Draft 0.11.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
 
 ## How it works
 
@@ -52,7 +52,7 @@ Points, names and numbers come back exactly as they went in. The spec lists [the
 
 ## In this repository
 
-| | |
+| File or folder | What's inside |
 | --- | --- |
 | [SPEC.md](SPEC.md) | The format, byte by byte |
 | [samples/](samples/README.md) | Maps with the right answers, and broken files that a reader must refuse |

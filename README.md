@@ -26,7 +26,7 @@ To show a café, a map needs its place and its name. The opening hours, the phon
 
 ![A map with main roads, a park and a river, plus downloaded side streets and buildings, gives the map one zoom closer.](pictures/zoom.svg)
 
-When you zoom in from main roads to side streets, the main roads are already on screen. A closer tile holds only what was added: side streets, buildings, and extra bends in the roads you have. Some zoom levels are also stored whole, so a map can open anywhere without loading the levels above it first.
+When you zoom in from main roads to side streets, the main roads are already on screen. A closer tile holds only what was added: side streets, buildings, and extra bends in the roads you have. Some zoom levels are also stored whole, so a map can open anywhere without loading the levels above it first. Online maps usually store every zoom whole; offline files can bundle the last two zooms to stay smaller.
 
 ### Filled areas come ready to draw
 

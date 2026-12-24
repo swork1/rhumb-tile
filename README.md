@@ -4,7 +4,7 @@
 
 A file format for vector maps, like the street maps you pan and zoom in a browser. The whole map is one file. Put it on any web storage that supports range requests and viewers can read it directly, with no tile server in between.
 
-> **Draft 0.11.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
+> **Draft 0.12.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
 
 <table>
   <tr>
@@ -21,6 +21,10 @@ A file format for vector maps, like the street maps you pan and zoom in a browse
 ![The same street map twice. First the map with the name of a café, then its opening hours, phone number and names in other languages.](pictures/details.svg)
 
 To show a café, a map needs its place and its name. The opening hours, the phone number and the name in other languages only matter once someone taps on it. So each tile is stored in two parts: what gets drawn, and everything else. The map can appear as soon as the first part is in. Whoever makes the map decides what goes where.
+
+### You only get the languages you read
+
+A place can have its name in dozens of languages. A map can store each language on its own, so a viewer downloads only the ones it shows.
 
 ### Zooming in downloads only what is new
 
@@ -39,6 +43,10 @@ A graphics card fills areas with triangles, so a viewer that uses one first has 
 ![Two ways to the same map. With just the file online, a viewer gets the start of the file, then the lists, then the map: nothing to run, but slower. With a map server it gets the start, then the map: a program to run, but faster.](pictures/server.svg)
 
 Put the map file online, like a photo, and your website or app can draw the map straight from it. Add a map server and the map shows up faster.
+
+### Updates download only what changed
+
+When a map on a server is updated, a viewer asks about the parts it already has: has this changed? It downloads only those that did. Parts that build on each other say so, and a viewer checks this, so old and new are never mixed on screen.
 
 ### Every map gets its own short codes
 

@@ -103,7 +103,10 @@ def check_broken():
         with open(os.path.join(folder, name), "rb") as f:
             data = f.read()
         try:
-            open_bytes(data).tile(0, 0, 0)
+            m = open_bytes(data)
+            for grow in (False, True):
+                for place in m.places(grow):
+                    m.tile(*place, grow)
             missed.append(name)
         except Bad:
             pass

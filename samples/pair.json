@@ -1,0 +1,15 @@
+{
+"0-0-0": [
+  {"name": "places", "extent": 4096, "version": 2, "features": [
+    {"type": 1, "id": "7", "parts": [[[600,700]]], "closed": [false], "properties": {"name": "Blue Bay", "name:es": "Bahía Azul", "name:de": "Blaue Bucht", "people": 1200}}]}
+],
+"1-0-0": [
+  {"name": "places", "extent": 4096, "version": 2, "features": [
+    {"type": 1, "id": "7", "parts": [[[1200,1401]]], "closed": [false], "properties": {"name": "Blue Bay", "name:es": "Bahía Azul", "name:de": "Blaue Bucht", "people": 1200}},
+    {"type": 1, "id": "8", "parts": [[[3000,900]]], "closed": [false], "properties": {"name": "Lighthouse", "name:es": "Faro"}}]}
+],
+"1-1-1": [
+  {"name": "places", "extent": 4096, "version": 2, "features": [
+    {"type": 1, "id": "9", "parts": [[[90,80]]], "closed": [false], "properties": {"name": "Old Mill", "people": 3}}]}
+]
+}

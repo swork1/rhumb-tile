@@ -1,6 +1,8 @@
 """Pieces and the tiles in them (sections 4, 6 and 9 of the spec)."""
 
 import json
+import struct
+import zlib
 
 from properties import NOTHING, Columns, Texts, read_ids, texts_of
 from shapes import Reader
@@ -14,8 +16,8 @@ class Layer:
     """A layer's head, and later its shapes, columns and ids."""
 
 
-def open_lane(data, tables, names):
-    """The two streams, the texts, and (drawing half only) the layer names."""
+def open_lane(data, tables, names=False):
+    """The streams, the texts, and (drawing half only) the layer names."""
     b = Bytes(data)
     size = b.varint()
     packed = b.varint() if size else 0
@@ -31,6 +33,10 @@ def open_lane(data, tables, names):
         s.fill(b.take(s.length))
     need(b.at == len(data), "lane too long")
     return streams, texts, found
+
+
+def u32(b):
+    return struct.unpack("<I", b.take(4))[0]
 
 
 def utf8(data):
@@ -59,11 +65,17 @@ def read_texts(data, size, packed):
 class Lane:
     """One lane of a piece. `above` is this lane of the tile above the piece's own place, or None."""
 
-    def __init__(self, map_file, piece, drawing, other, above):
+    def __init__(self, map_file, piece, drawing, other, speech, above):
         self.map, self.piece, self.above = map_file, piece, above
         self.tiles, self.some, tables = {}, {}, map_file.tables
         self.read_drawing(*open_lane(drawing, (tables.shapes, tables.drawing), True))
-        self.read_other(*open_lane(other, (tables.other, tables.other), False)[:2])
+        self.read_other(*open_lane(other, (tables.other, tables.other))[:2])
+        for code, data in speech.items():
+            (facts,), texts, _ = open_lane(data, (tables.other,))
+            self.read_part("in " + code, facts, texts)
+        for layer in (layer for layers in self.tiles.values() for layer in layers):
+            layer.columns = [c for part in ("drawn", "rest", *("in " + code for code in speech)) for c in getattr(layer, part)]
+            need(len({name for name, _ in layer.columns}) == len(layer.columns), "a property in two parts")
 
     def tile_above(self, place):
         z, x, y = place
@@ -127,7 +139,7 @@ class Lane:
     def columns(self, layer, half, above, stream, texts):
         def lent():
             if not hasattr(layer.above, "lent_" + half):
-                found = texts_of(getattr(a, half) for a in above)
+                found = texts_of(getattr(a, half, []) for a in above)
                 setattr(layer.above, "lent_" + half, found)
             return getattr(layer.above, "lent_" + half)
 
@@ -136,11 +148,19 @@ class Lane:
                 layer.spans = layer.shapes.spans(layer.extent)
             return layer.spans
 
-        old = getattr(layer.above, half) if layer.above else None
+        old = getattr(layer.above, half, []) if layer.above else None
         return Columns(stream, texts, layer.shapes.parents, spans, old, lent).read()
 
     def read_other(self, streams, texts):
         facts, ids = streams
+        self.read_part("rest", facts, texts)
+        for layers in self.tiles.values():
+            for layer in layers:
+                layer.ids = read_ids(ids, layer.shapes.parents, layer.above and layer.above.ids)
+        ids.done()
+
+    def read_part(self, part, facts, texts):
+        """The properties of the other half, or of one language, for every tile."""
         used = 0
         for place, layers in self.tiles.items():
             bring = facts.num(292)
@@ -149,13 +169,10 @@ class Lane:
             used += bring
             has = [facts.pick(294, 1) for _ in layers]
             for layer, some in zip(layers, has):
-                layer.rest = self.columns(layer, "rest", above, facts, mine) if some else []
+                setattr(layer, part, self.columns(layer, part, above, facts, mine) if some else [])
             need(mine.seen == bring, "texts left over")
-            for layer in layers:
-                layer.ids = read_ids(ids, layer.shapes.parents, layer.above and layer.above.ids)
         need(used == len(texts), "texts left over")
         facts.done()
-        ids.done()
 
 
 class Map:
@@ -163,6 +180,7 @@ class Map:
 
     def __init__(self, map_file):
         self.file, self.read = map_file, {}
+        self.stamps = {}  # the ids of tiles, as the piece that holds them says
 
     def tile(self, z, x, y, grow=False):
         """A tile, or None. With `grow`, by growth from the first zoom on; otherwise from the nearest landing piece."""
@@ -205,22 +223,67 @@ class Map:
 
     def piece(self, piece, grow):
         if (piece, grow) not in self.read:
-            drawing, other = (self.file.half(piece, half) for half in (False, True))
-            lanes = None
-            if drawing:
+            where, lanes = self.file.find(piece), None
+            if where:
                 kind, (z, x, y) = piece
-                above = self.lanes((z - 1, x // 2, y // 2), grow) if kind == "g" else None
+                up = z - 1, x // 2, y // 2
+                above = self.lanes(up, grow) if kind == "g" else None
+                stamps, drawing, other, speech = self.open(piece, where, self.stamps.get((up, grow), 0) if above else 0)
                 lanes = [
-                    Lane(self.file, piece, d, o, above[i] if above else None)
+                    Lane(self.file, piece, d, o, {code: said[i] for code, said in speech.items()}, above[i] if above else None)
                     for i, (d, o) in enumerate(zip(drawing, other))
                 ]
+                if stamps is not None:
+                    self.stamp(lanes[0], stamps, grow)
             self.read[piece, grow] = lanes
         return self.read[piece, grow]
+
+    def open(self, piece, where, above):
+        """The ids of the tiles at the last zoom (or None), and the lanes of both halves and of each language."""
+        file, (kind, (z, _, _)) = self.file, piece
+        data = file.read(*where[0])
+        b, belongs, stamps = Bytes(data), zlib.crc32(data), None
+        last = z if kind == "a" else file.band[z][1]
+        if last + 1 in file.grow_at:
+            count = b.varint()
+            need(count <= 4 ** (last - z), "more ids than tiles")
+            stamps = [u32(b) for _ in range(count)]
+            need(0 not in stamps, "a tile with id 0")
+        if kind == "g":
+            need(u32(b) == above, "made from another tile above")
+        drawing = file.split(b)
+        b = Bytes(file.read(*where[1]))
+        need(u32(b) == belongs, "other half of another drawing half")
+        lengths, which = {}, 0
+        for i in range(b.varint() if file.languages else 0):
+            step, length = b.varint(), b.varint()
+            which += step
+            need((step or i == 0) and which < len(file.languages) and 0 < length <= 2**26, "bad list of languages")
+            lengths[file.languages[which]] = length
+        other, speech = file.split(b), {}
+        if file.languages:
+            at, size = where[2]
+            need(sum(lengths.values()) == size, "language parts of another length")
+            for code, length in lengths.items():
+                b = Bytes(file.read(at, length))
+                need(u32(b) == belongs, "language part of another drawing half")
+                speech[code] = file.split(b)
+                at += length
+        return stamps, drawing, other, speech
+
+    def stamp(self, lane, stamps, grow):
+        """Gives the tiles at the last zoom of a piece their ids, in reading order."""
+        kind, (z, _, _) = lane.piece
+        last = z if kind == "a" else self.file.band[z][1]
+        places = [place for place in lane.tiles if place[0] == last]
+        need(len(places) == len(stamps), "not one id for each tile")
+        for place, stamp in zip(places, stamps):
+            need(self.stamps.get((place, not grow), stamp) == stamp, "one tile with two ids")
+            self.stamps[place, grow] = stamp
 
 
 def plain(layer):
     """A layer as simple lists, to compare with the right answers."""
-    columns = layer.drawn + layer.rest
     features = []
     for i, kind in enumerate(layer.shapes.kinds):
         parts = layer.shapes.parts[i]
@@ -230,7 +293,7 @@ def plain(layer):
                 "id": layer.ids[i],
                 "parts": [[list(p) for p in part.points] for part in parts],
                 "closed": [part.closed for part in parts],
-                "properties": {name: values[i] for name, values in columns if values[i] is not NOTHING},
+                "properties": {name: values[i] for name, values in layer.columns if values[i] is not NOTHING},
             }
         )
     return {"name": layer.name, "extent": layer.extent, "version": layer.version, "features": features}

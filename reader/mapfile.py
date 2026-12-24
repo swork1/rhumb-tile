@@ -1,11 +1,11 @@
-"""The map file: its description, its pages, and where every piece is (sections 2 and 3 of the spec)."""
+"""The map file: its description, its tables, its pages, and where every piece is (sections 2 and 3 of the spec)."""
 
 import json
 import struct
 
-from streams import Bad, Bytes, need
+from streams import Bad, Bytes, Tables, need
 
-HEAD = 29
+HEAD = 33
 
 
 def whole(v, low, high):
@@ -27,17 +27,18 @@ class MapFile:
         self.get, self.size = get, size
         head = self.read(0, HEAD)
         need(head[:4] == b"RHMB", "not a Rhumb file")
-        need(head[4] == 1, "not this format number")
-        text, root, pages, drawing = struct.unpack("<IIdd", head[5:])
-        need(text <= 2**20 and root <= 2**24, "description or root page too long")
+        need(head[4] == 2, "not this format number")
+        text, tables, root, pages, drawing = struct.unpack("<IIIdd", head[5:])
+        need(text <= 2**20 and tables <= 2**20 and root <= 2**24, "description, tables or root page too long")
         need(all(0 <= v < 2**53 and v == int(v) for v in (pages, drawing)), "bad length")
-        self.pages_at = HEAD + text + root
+        self.pages_at = HEAD + text + tables + root
         self.drawing_at = self.pages_at + int(pages)
         self.other_at = self.drawing_at + int(drawing)
         need(self.other_at <= size, "file ends early")
         self.describe(self.read(HEAD, text))
+        self.tables = Tables(self.read(HEAD + text, tables))
         self.pieces, self.pages = {}, {}
-        self.page(self.read(HEAD + text, root), self.min, None)
+        self.page(self.read(HEAD + text + tables, root), self.min, None)
 
     def read(self, start, length):
         need(start + length <= self.size, "file ends early")

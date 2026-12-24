@@ -7,15 +7,15 @@ import zipfile
 
 import mvt
 from mapfile import MapFile
-from streams import Bad, Library
+from streams import Bad
 from tiles import Map, plain
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLES = os.path.join(HERE, "..", "samples")
 
 
-def open_bytes(data, library):
-    return Map(MapFile(lambda start, length: data[start : start + length], len(data)), library)
+def open_bytes(data):
+    return Map(MapFile(lambda start, length: data[start : start + length], len(data)))
 
 
 def answers(name):
@@ -77,9 +77,9 @@ def covered(layers, right):
     return areas, wrong
 
 
-def check(name, library):
+def check(name):
     with open(os.path.join(SAMPLES, name + ".rhumb"), "rb") as f:
-        m = open_bytes(f.read(), library)
+        m = open_bytes(f.read())
     right = answers(name)
     for grow in (False, True):
         found = {"%d-%d-%d" % p: t for p in m.places(grow) for t in [m.tile(*p, grow)] if t is not None}
@@ -95,7 +95,7 @@ def check(name, library):
     return "%d tiles, both ways, all the same, and %d areas filled right" % (len(found), areas)
 
 
-def check_broken(library):
+def check_broken():
     """Every broken file must be refused, and nothing else may happen."""
     folder, missed = os.path.join(SAMPLES, "broken"), []
     names = sorted(n for n in os.listdir(folder) if n.endswith(".rhumb"))
@@ -103,7 +103,7 @@ def check_broken(library):
         with open(os.path.join(folder, name), "rb") as f:
             data = f.read()
         try:
-            open_bytes(data, library).tile(0, 0, 0)
+            open_bytes(data).tile(0, 0, 0)
             missed.append(name)
         except Bad:
             pass
@@ -111,18 +111,17 @@ def check_broken(library):
 
 
 def main():
-    library = Library(os.path.join(HERE, "..", "library.bin"))
     names = sys.argv[1:] or sorted(n[:-6] for n in os.listdir(SAMPLES) if n.endswith(".rhumb"))
     failed = False
     for name in names:
         try:
-            said = check(name, library)
+            said = check(name)
         except Bad as e:
             said = "refused: %s" % e
         failed = failed or "all the same" not in said
         print("%-10s %s" % (name, said))
     if not sys.argv[1:] and os.path.isdir(os.path.join(SAMPLES, "broken")):
-        said = check_broken(library)
+        said = check_broken()
         failed = failed or "NOT" in said
         print("%-10s %s" % ("broken", said))
     sys.exit(failed)

@@ -1,4 +1,6 @@
-"""Streams of small symbols, packed with rANS (section 5 of the spec), and the library of odds (appendix B)."""
+"""The tables of a map, and streams of small symbols packed with rANS (section 5 of the spec)."""
+
+import zlib
 
 ODDS = 2048
 SHAPE_CONTEXTS = 1180
@@ -60,37 +62,53 @@ class Table:
             self.slots += [symbol] * n
 
 
-class Library:
-    def __init__(self, path):
-        with open(path, "rb") as f:
-            b = Bytes(f.read())
-        need(b.take(4) == b"RHLB" and b.u8() == 1, "not a library of this format")
+def unpack(data, size):
+    """Raw DEFLATE that must give exactly `size` bytes."""
+    unzip = zlib.decompressobj(-15)
+    try:
+        data = unzip.decompress(data, size + 1)
+    except zlib.error as e:
+        raise Bad("does not unpack") from e
+    need(unzip.eof and not unzip.unused_data, "packed bytes do not end well")
+    need(len(data) == size, "unpacks to another length")
+    return data
+
+
+class Tables:
+    """The map's tables. For each kind of stream: the tables, and which one every context uses."""
+
+    def __init__(self, data):
+        packed = Bytes(data)
+        size = packed.varint()
+        need(size <= 2**20, "tables too long")
+        b = Bytes(unpack(packed.take(len(data) - packed.at), size))
 
         def tables():
-            return [Table([b.varint() for _ in range(256)]) for _ in range(b.u8())]
+            found = [Table([b.varint() for _ in range(256)]) for _ in range(b.u8())]
+            need(found, "no tables")
+            return found
 
-        def types(contexts, tables):
-            found = [b.take(contexts) for _ in range(b.u8())]
-            need(all(max(t) < len(tables) for t in found), "no such table")
+        def uses(contexts, tables):
+            found = b.take(contexts)
+            need(max(found) < len(tables), "a context uses no such table")
             return found
 
         shapes = tables()
-        self.shapes = shapes, types(SHAPE_CONTEXTS, shapes)
+        self.shapes = shapes, uses(SHAPE_CONTEXTS, shapes)
         both = tables()
-        self.drawing = both, types(PROPERTY_CONTEXTS, both)
-        self.other = both, types(PROPERTY_CONTEXTS, both)
-        need(b.at == len(b.data), "library too long")
+        self.drawing = both, uses(PROPERTY_CONTEXTS, both)
+        self.other = both, uses(PROPERTY_CONTEXTS, both)
+        need(b.at == size, "tables go on")
 
 
 class Stream:
     """Made from its head; `fill` hands it its body."""
 
-    def __init__(self, head, books):
-        self.tables, types = books
-        self.words, self.rare, self.length, kind = (head.varint() for _ in range(4))
+    def __init__(self, head, tables):
+        self.tables, uses = tables
+        self.words, self.rare, self.length = (head.varint() for _ in range(3))
         need(self.length >= 4 + 2 * self.words + self.rare, "stream too short")
-        need(kind < len(types), "no such map type")
-        self.table_of, context = bytearray(types[kind]), 0
+        self.table_of, context = bytearray(uses), 0
         for i in range(head.varint()):
             step = head.varint()
             need(step > 0 or i == 0, "contexts must go up")

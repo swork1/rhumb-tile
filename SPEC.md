@@ -1,6 +1,6 @@
-# Rhumb Tile, draft 0.1
+# Rhumb Tile, draft 0.11
 
-This is a draft. Anything in it may change, and files made with it may stop working. Format number: **1**.
+This is a draft. Anything in it may change, and files made with it may stop working. Format number: **2**.
 
 A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests. For a gentler start with pictures, read [README.md](README.md).
 
@@ -20,7 +20,7 @@ A Rhumb file holds one whole vector map: every zoom, every place, in one file. A
 12. [What does not come back](#12-what-does-not-come-back)
 13. [Not in this draft](#13-not-in-this-draft)
 
-Appendices: [A: contexts](#appendix-a-contexts), [B: the library file](#appendix-b-the-library-file), [C: a small file, byte by byte](#appendix-c-a-small-file-byte-by-byte)
+Appendices: [A: contexts](#appendix-a-contexts), [B: a small file, byte by byte](#appendix-b-a-small-file-byte-by-byte)
 
 ## 1. Words and numbers
 
@@ -44,18 +44,20 @@ Sums with fractions are done in 64-bit floats, one step at a time in the order g
 | Bytes | What |
 | --- | --- |
 | 4 | `RHMB` |
-| `u8` | Format number, 1 |
+| `u8` | Format number, 2 |
 | `u32` | Length of the description |
+| `u32` | Length of the tables |
 | `u32` | Length of the root page |
 | `f64` | Length of all other pages together |
 | `f64` | Length of all drawing halves together |
 | | The description |
+| | The tables |
 | | The root page |
 | | The other pages |
 | | All drawing halves |
 | | All other halves, up to the end of the file |
 
-The two `f64` lengths must be whole numbers from 0 to 2^53. The first five fields take 29 bytes. A viewer usually gets the description and the root page in its first request, by asking for the first 16 KB.
+The two `f64` lengths must be whole numbers from 0 to 2^53. Everything before the description takes 33 bytes. A viewer usually gets the description, the tables and the root page in its first request, by asking for the first 16 KB.
 
 ### The description
 
@@ -72,6 +74,22 @@ UTF-8 JSON, one object:
 | `name`, `credit` | may | The map's name, and the credit a viewer must show. |
 
 Other keys may be there. A reader skips keys it does not know.
+
+### The tables
+
+The pieces are packed with **tables** of odds, which say how often each symbol comes up (see [Streams](#5-streams)). They are learned from the map itself and stored once, here. So a piece can only be read with the tables of its own file. A viewer that keeps pieces must not use them with another file, or with a newer version of the same file.
+
+First a varint: how long the tables are before packing. The rest is raw DEFLATE ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)). It must unpack to exactly that length, and must end where the tables end. Unpacked:
+
+1. Shapes: `u8`, the number of tables, at least 1. Each table: 256 varints, the odds of symbols 0 to 255. They must add up to 2,048.
+2. 1,180 `u8`: for each context of the shapes stream, which of these tables it uses, from 0.
+3. Properties and ids: tables as in 1.
+4. 295 `u8`: for each context of the properties stream in the drawing half, which of the tables in 3 it uses.
+5. 295 `u8`: the same for the two streams of the other half.
+
+The tables must end there. Contexts that the map never uses still name a table.
+
+How to choose the tables is up to the writer. One way is to count the symbols of the whole map in every context, let contexts that behave alike share a table, and stop at 64 tables of each kind. The tables themselves pack better when the odds are rounded to a few steps for each doubling.
 
 ### Bands
 
@@ -142,13 +160,11 @@ The first tile in the lane uses the first texts, the next tile the ones after, a
 
 ## 5. Streams
 
-A stream is a run of small **symbols** (0 to 255), packed with rANS, an [entropy coder by Jarek Duda](https://arxiv.org/abs/1311.2540), plus some bits that are stored as they are. Every symbol is read in a **context**: a number that says what kind of thing comes next. It picks the table of odds for that symbol. The tables are not in the file. They are in the **library**, which is part of this format and ships with every reader: [library.bin](library.bin), described in [Appendix B](#appendix-b-the-library-file).
-
-The library has one set of tables for shapes, and one for properties and ids. It also has **map types**: lists that give every context a table. There is one group of map types for the shapes stream, one for the properties stream of the drawing half, and one for both streams of the other half.
+A stream is a run of small **symbols** (0 to 255), packed with rANS, an [entropy coder by Jarek Duda](https://arxiv.org/abs/1311.2540), plus some bits that are stored as they are. Every symbol is read in a **context**: a number that says what kind of thing comes next. It picks the table of odds for that symbol, from [the tables](#the-tables) of the map.
 
 ### The head of a stream
 
-All varints, except where noted: number of **words**, number of **rare bytes**, **length** of the stream in bytes, **map type**, and number of **changes**. Then each change: how much higher its context is than the one before (varint; the first counts from 0), and its table (`u8`). After the changes, each named context uses its new table instead of the map type's. Contexts must go up.
+All varints, except where noted: number of **words**, number of **rare bytes**, **length** of the stream in bytes, and number of **changes**. Then each change: how much higher its context is than the one before (varint; the first counts from 0), and its table (`u8`). In this stream, each named context uses that table instead of its usual one. Contexts must go up.
 
 ### The body of a stream
 
@@ -460,6 +476,7 @@ When a check fails, the reader refuses the piece, or the page, or the file, and 
 | Extent | 1 to 65,536 |
 | Coordinates | -2^24 to 2^24 |
 | Description | 1 MiB |
+| Tables, packed and unpacked | 1 MiB each |
 | One page | 16 MiB |
 | One half of a piece | 64 MiB |
 | Text length of a lane | 64 MiB |
@@ -558,54 +575,52 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 | 292 | number | Texts, other half |
 | 294 | symbol | Properties in the other half |
 
-## Appendix B: the library file
-
-[library.bin](library.bin) holds the tables, one after another, with nothing around them:
-
-1. `RHLB`, then `u8` format number, 1.
-2. Shapes: `u8` number of tables. Each table: 256 varints, the odds of symbols 0 to 255. They add up to 2,048.
-3. Shapes: `u8` number of map types. Each map type: 1,180 `u8`, the table for each context.
-4. Properties and ids: tables as in 2.
-5. Properties, drawing half: `u8` number of map types. Each: 295 `u8`.
-6. Properties and ids, other half: the same as in 5.
-
-The tables were learned by counting symbols in [open map data](CREDITS.md). They hold no map data themselves. A reader may ship them packed in any way it likes.
-
-## Appendix C: a small file, byte by byte
+## Appendix B: a small file, byte by byte
 
 [samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 222 bytes. Bytes are written in hexadecimal.
 
 | At | Bytes | What |
 | --- | --- | --- |
 | 0 | `52 48 4d 42` | `RHMB` |
-| 4 | `01` | Format number 1 |
+| 4 | `02` | Format number 2 |
 | 5 | `62 00 00 00` | The description has 98 bytes |
-| 9 | `08 00 00 00` | The root page has 8 bytes |
-| 13 | 8 × `00` | There are no other pages |
-| 21 | `00 00 00 00 00 00 51 40` | All drawing halves together: 68 bytes, as `f64` |
-| 29 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[68],"g":[0]}}` |
-| **127** | | **The root page** |
-| 127 | `00 00` | Both kinds of halves start at 0 |
-| 129 | `01 00 00` | One top place: x 0, y 0 |
-| 132 | `44 13` | Its landing piece: 68 and 19 bytes. No piece begins further in, so nothing follows about places below |
-| 134 | `00` | Pages below would start at 0; there are none |
-| **135** | | **The drawing half** |
-| 135 | `1b 1a` | Texts: 27 bytes, packed into 26 |
-| 137 | `02 00 08 03 00` | Shapes stream: 2 words, no rare bytes, 8 bytes long, map type 3, no changes |
-| 142 | `02 00 0b 07 00` | Properties stream: 2 words, no rare bytes, 11 bytes long, map type 7, no changes |
-| 147 | `01` | One layer name: |
-| 148 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
-| 155 | `80 20` | Extent 4,096 |
-| 157 | `02` | Version 2 |
-| 158 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
-| 184 | `03 63 80 00 41 18 8d 15` | Shapes stream |
-| 192 | `2a 60 80 22 69 18 51 95 d0 a0 01` | Properties stream |
-| **203** | | **The other half** |
-| 203 | `00` | No texts |
-| 204 | `00 00 04 06 00` | Other properties stream: 0 words, no rare bytes, 4 bytes long, map type 6, no changes |
-| 209 | `00 00 04 04 00` | Ids stream: 0 words, no rare bytes, 4 bytes long, map type 4, no changes |
-| 214 | `20 80 00 00` | Other properties stream |
-| 218 | `42 4d 80 00` | Ids stream |
+| 9 | `3f 00 00 00` | The tables have 63 bytes |
+| 13 | `08 00 00 00` | The root page has 8 bytes |
+| 17 | 8 × `00` | There are no other pages |
+| 25 | `00 00 00 00 00 80 50 40` | All drawing halves together: 66 bytes, as `f64` |
+| 33 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[66],"g":[0]}}` |
+| **131** | | **The tables** |
+| 131 | `f8 11` | They have 2,296 bytes before packing |
+| 133 | 61 bytes | The packed tables, see below |
+| **194** | | **The root page** |
+| 194 | `00 00` | Both kinds of halves start at 0 |
+| 196 | `01 00 00` | One top place: x 0, y 0 |
+| 199 | `42 11` | Its landing piece: 66 and 17 bytes. No piece begins further in, so nothing follows about places below |
+| 201 | `00` | Pages below would start at 0; there are none |
+| **202** | | **The drawing half** |
+| 202 | `1b 1a` | Texts: 27 bytes, packed into 26 |
+| 204 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
+| 208 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
+| 212 | `01` | One layer name: |
+| 213 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
+| 220 | `80 20` | Extent 4,096 |
+| 222 | `02` | Version 2 |
+| 223 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
+| 249 | `bc ca 00 04 fa f0` | Shapes stream |
+| 255 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
+| **268** | | **The other half** |
+| 268 | `00` | No texts |
+| 269 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
+| 273 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
+| 277 | `2c c0 02 00` | Other properties stream |
+| 281 | `58 3c d3 02` | Ids stream |
+
+The tables: one for shapes, and one for properties and ids. So every context uses table 0. The odds that are not 0:
+
+| Table | Symbol: odds |
+| --- | --- |
+| Shapes | 0: 255, 1: 256, 2: 256, 3: 256, 9: 256, 20: 256, 80: 256, 100: 256, 255: 1 |
+| Properties and ids | 0: 868, 1: 362, 2: 181, 3: 91, 4: 181, 5: 91, 33: 91, 143: 91, 147: 91, 255: 1 |
 
 The properties stream says: (it is read first, up to the end of the layer heads)
 

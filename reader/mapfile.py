@@ -1,6 +1,7 @@
 """The map file: its description, its tables, its pages, and where every piece is (sections 2 and 3 of the spec)."""
 
 import json
+import re
 import struct
 
 from streams import Bad, Bytes, Tables, need
@@ -60,6 +61,8 @@ class MapFile:
         need(rising(self.splits, self.min + 1, self.max), "bad splits")
         need(rising(fresh, self.min + 1, self.max), "bad fresh zooms")
         need(all(z in self.landing and z - 1 in self.landing for z in fresh), "a fresh zoom must stand between landing zooms")
+        version = info.get("version", "none")
+        need(isinstance(version, str) and re.fullmatch("[A-Za-z0-9_-]{1,64}", version), "bad version")
         self.band, start = {}, self.min + 1  # for every zoom after the first: the first and last zoom of its band
         for z in range(self.min + 1, self.max + 1):
             if z in self.landing or z == self.max:

@@ -2,9 +2,9 @@
 
 This is a draft. Anything in it may change, and files made with it may stop working. Format number: **2**.
 
-A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests. For a gentler start with pictures, read [README.md](README.md).
+A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests, or asks a server for them. For a gentler start with pictures, read [README.md](README.md).
 
-**Must** marks a rule. A file that breaks one is not a Rhumb file, and a reader must refuse the part that breaks it.
+**Must** marks a rule. A file that breaks one is not a Rhumb file, and a reader must refuse the part that breaks it. **Should** marks advice: without it a map still works, but slower.
 
 1. [Words and numbers](#1-words-and-numbers)
 2. [The map file](#2-the-map-file)
@@ -18,7 +18,7 @@ A Rhumb file holds one whole vector map: every zoom, every place, in one file. A
 10. [What a reader must check](#10-what-a-reader-must-check)
 11. [Limits](#11-limits)
 12. [What does not come back](#12-what-does-not-come-back)
-13. [Not in this draft](#13-not-in-this-draft)
+13. [Asking a server](#13-asking-a-server)
 
 Appendices: [A: contexts](#appendix-a-contexts), [B: a small file, byte by byte](#appendix-b-a-small-file-byte-by-byte)
 
@@ -70,7 +70,8 @@ UTF-8 JSON, one object:
 | `splits` | must | The zooms where a new page begins, lowest first, each above `min` and at most `max`. May be empty. |
 | `lanes` | must | How many lanes every piece has, 1 to 16. |
 | `fresh` | may | Landing zooms that have no growth piece. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
-| `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, for each kind of piece. It helps a viewer keep to a budget. |
+| `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, `a` for landing pieces and `g` for growth pieces (see [Pieces](#3-pieces)). It helps a viewer keep to a budget. |
+| `version` | may | A text that is different in every version of the map: 1 to 64 letters (`a` to `z`, `A` to `Z`), digits, `-` and `_`. For example a hash of everything after the description. A map needs one to be [on a server](#13-asking-a-server). |
 | `name`, `credit` | may | The map's name, and the credit a viewer must show. |
 
 Other keys may be there. A reader skips keys it does not know.
@@ -115,14 +116,22 @@ The walk of a place:
 
 A page must end exactly where its last number ends. A place that no walk names has no pieces, so the map is empty there.
 
+### Where to split
+
+Every split costs a viewer one more wait for the places below it, so a writer should split as few times as the sizes allow:
+
+1. If the whole file up to the drawing halves fits in the first 16 KB without a split, do not split.
+2. Otherwise, put the first split at the highest zoom where everything up to the end of the root page still fits in the first 16 KB, or right after `min` if none does.
+3. Put each split after that at the highest zoom where no page that starts at the split before it is larger than 16 KB. Stop when no page needs another.
+
 ## 3. Pieces
 
 Every tile is in the file once or twice, always inside a piece.
 
-- **Landing piece** `a/z-x-y`: one place on its own. There is one for every place at a landing zoom.
-- **Growth piece** `g/z-x-y`: a place at the first zoom of a band and all places below it, down to the end of the band. It holds only what is new since the tile above. There is one for every place at the start of a band, unless that zoom is in `fresh`.
+- **Landing piece:** one place on its own. There is one for every place at a landing zoom.
+- **Growth piece:** a place at the first zoom of a band and all places below it, down to the end of the band. It holds only what is new since the tile above. There is one for every place at the start of a band, unless that zoom is in `fresh`.
 
-So the pieces for a tile follow from the landing zooms alone. No list of names is needed. For a tile at zoom `z`:
+So the pieces for a tile follow from the landing zooms alone. For a tile at zoom `z`:
 
 - `z` is a landing zoom: its landing piece.
 - Otherwise: the growth piece of its band, on top of the tile above that piece. The band starts right after a landing zoom, so that tile is in a landing piece. Two pieces are enough for any tile.
@@ -496,11 +505,39 @@ Everything in a tile comes back exactly as it was, except:
 
 A writer must refuse, or change before writing, what the format cannot hold: numbers that are not finite, whole numbers that a 64-bit float cannot hold, and anything beyond the limits.
 
-## 13. Not in this draft
+## 13. Asking a server
 
-- Labels prepared in advance.
-- One copy of pieces that are the same, such as empty ocean.
-- Changing a file in place.
+A map file can be put online as it is, on any web storage that supports range requests. No program has to run, but a viewer has to wait for each page before it can ask for what comes next. A server is a program that has the file and looks in the pages for the viewer. The viewer then never reads a page. It asks for pieces by their place, because which pieces a tile needs follows from the [landing zooms](#3-pieces).
+
+A map on a server has an address, such as `https://example.com/city`. It must not end in `.rhumb`: that is how a viewer tells it from a plain file. Every request is a `GET`.
+
+**The start** is at the map's address and `/start`. The answer is the file, from its first byte to the end of the tables.
+
+**A piece** has an address like this:
+
+`https://example.com/city/v5/map/full/12/654/1583`
+
+| Part | What |
+| --- | --- |
+| `https://example.com/city` | The map's address. |
+| `v5` | The `version` in the description. |
+| `map` | `map` for the drawing half of the piece, `details` for the other half. |
+| `full` | `full` for a landing piece, `added` for a growth piece. |
+| `12/654/1583` | The place: zoom, x and y. |
+
+The answer is that half, as it is in the file.
+
+| Status | Means |
+| --- | --- |
+| 200 | Here it is. |
+| 204 | The map is empty at this place and at all places below it. |
+| 404 | Anything else: no such map, not this version, or a kind of piece that does not begin at this zoom. |
+
+**When the map changes,** its version changes, and so does the address of every piece. So a viewer never mixes old pieces with new ones, even when its browser still has old ones. A server must never answer with a piece of another version. When a viewer gets 404 for a piece, it asks for the start again. If that has a new version, it must drop the pieces it has.
+
+**Keeping answers:** the pieces of a version never change. A server should let viewers keep them for good, with `Cache-Control: public, max-age=31536000, immutable`, also for 204. The start can change, so it should say `Cache-Control: no-cache`.
+
+Pieces are packed already, so a server should not compress them again. To be used by web pages on other sites, a server must send `Access-Control-Allow-Origin`.
 
 ## Appendix A: contexts
 
@@ -577,7 +614,7 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 
 ## Appendix B: a small file, byte by byte
 
-[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 222 bytes. Bytes are written in hexadecimal.
+[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 285 bytes. Bytes are written in hexadecimal.
 
 | At | Bytes | What |
 | --- | --- | --- |

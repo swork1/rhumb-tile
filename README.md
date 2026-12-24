@@ -4,7 +4,7 @@
 
 A file format for vector maps, like the street maps you pan and zoom in a browser. The whole map is one file. Put it on any web storage that supports range requests and viewers can read it directly, with no tile server in between.
 
-> **Draft 0.1.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
+> **Draft 0.11.** The format will still change, and files made today may stop working. No tool makes or draws them yet. [Rhumb Tiler](https://github.com/swork1/rhumb-tiler) will be the first to write them.
 
 ## How it works
 
@@ -35,7 +35,6 @@ Points, names and numbers come back exactly as they went in. The spec lists [the
 | | |
 | --- | --- |
 | [SPEC.md](SPEC.md) | The format, byte by byte |
-| [library.bin](library.bin) | Tables that every reader and writer needs |
 | [samples/](samples/README.md) | Maps with the right answers, and broken files that a reader must refuse |
 | [reader/](reader/) | A small Python reader that follows the spec. It is slow, and meant for checking. |
 

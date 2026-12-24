@@ -4,7 +4,7 @@ Each map file has its right answers next to it. A reader is right when every til
 
 | Map | What | Right answers |
 | --- | --- | --- |
-| `tiny.rhumb` | One tile with one trail. Taken apart byte by byte in [the spec](../SPEC.md#appendix-c-a-small-file-byte-by-byte). | `tiny.json` |
+| `tiny.rhumb` | One tile with one trail. Taken apart byte by byte in [the spec](../SPEC.md#appendix-b-a-small-file-byte-by-byte). | `tiny.json` |
 | `island.rhumb` | A made-up island: areas, lines and dots, two lanes, zoom 0 to 5. | `island.json` |
 | `rare.rhumb` | Everything that hardly ever happens: open rings, far-away points, shapes that cross themselves, 36 holes, odd numbers, huge ids, places without a tile. | `rare.json` |
 | `trails.rhumb` | Real trails in a national forest, zoom 10 to 14. | `trails-mvt.zip` |

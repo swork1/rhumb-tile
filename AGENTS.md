@@ -1,6 +1,6 @@
 # Rhumb Tile
 
-A vector map format, now at draft 0.1: the spec, sample files, and a small Python reader that checks them. A reader and writer in [Blood](https://blood-lang.org/) come next. Do not start on them until the maintainer says so.
+A vector map format, now at draft 0.11: the spec, sample files, and a small Python reader that checks them. A reader and writer in [Blood](https://blood-lang.org/) come next. Do not start on them until the maintainer says so.
 
 ## Route
 
@@ -42,7 +42,7 @@ Read only what the task needs.
 ## Rules
 
 - **The spec leads.** A change to the bytes changes the spec, the sample files, and the format version in the same pull request.
-- **Leave the made files alone.** `library.bin` and the samples come from a writer that is not in this repository yet. Until it is, do not edit them or change the bytes of the format. Fixes to wording, the Python reader, and the checks are fine.
+- **Do not edit the samples by hand.** They come from a writer that is not in this repository yet. Until it is, change them or the bytes of the format only when the maintainer says so. Fixes to wording, the Python reader, and the checks are fine.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.
 - Measure before optimizing, and keep only changes that measure faster.

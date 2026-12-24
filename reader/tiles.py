@@ -1,11 +1,10 @@
 """Pieces and the tiles in them (sections 4, 6 and 9 of the spec)."""
 
 import json
-import zlib
 
 from properties import NOTHING, Columns, Texts, read_ids, texts_of
 from shapes import Reader
-from streams import Bad, Bytes, Stream, need
+from streams import Bad, Bytes, Stream, need, unpack
 from mapfile import below
 
 MOST = 2**22
@@ -15,13 +14,13 @@ class Layer:
     """A layer's head, and later its shapes, columns and ids."""
 
 
-def open_lane(data, books, names):
+def open_lane(data, tables, names):
     """The two streams, the texts, and (drawing half only) the layer names."""
     b = Bytes(data)
     size = b.varint()
     packed = b.varint() if size else 0
     need(size <= 2**26, "too much text")
-    streams = [Stream(b, kind) for kind in books]
+    streams = [Stream(b, kind) for kind in tables]
     found = []
     for _ in range(b.varint() if names else 0):
         name = b.take(b.varint())
@@ -47,13 +46,7 @@ def refuse(word):
 
 def read_texts(data, size, packed):
     if packed:
-        unzip = zlib.decompressobj(-15)
-        try:
-            data = unzip.decompress(data, size + 1)
-        except zlib.error as e:
-            raise Bad("texts do not unpack") from e
-        need(unzip.eof and not unzip.unused_data, "packed texts do not end well")
-    need(len(data) == size, "texts have another length")
+        data = unpack(data, size)
     try:
         values = json.loads("[" + utf8(data) + "]", parse_int=float, parse_constant=refuse)
     except (ValueError, RecursionError) as e:
@@ -66,11 +59,11 @@ def read_texts(data, size, packed):
 class Lane:
     """One lane of a piece. `above` is this lane of the tile above the piece's own place, or None."""
 
-    def __init__(self, map_file, library, piece, drawing, other, above):
+    def __init__(self, map_file, piece, drawing, other, above):
         self.map, self.piece, self.above = map_file, piece, above
-        self.tiles, self.some = {}, {}
-        self.read_drawing(*open_lane(drawing, (library.shapes, library.drawing), True))
-        self.read_other(*open_lane(other, (library.other, library.other), False)[:2])
+        self.tiles, self.some, tables = {}, {}, map_file.tables
+        self.read_drawing(*open_lane(drawing, (tables.shapes, tables.drawing), True))
+        self.read_other(*open_lane(other, (tables.other, tables.other), False)[:2])
 
     def tile_above(self, place):
         z, x, y = place
@@ -168,8 +161,8 @@ class Lane:
 class Map:
     """Gives tiles as lists of layers. Keeps the pieces it has read."""
 
-    def __init__(self, map_file, library):
-        self.file, self.library, self.read = map_file, library, {}
+    def __init__(self, map_file):
+        self.file, self.read = map_file, {}
 
     def tile(self, z, x, y, grow=False):
         """A tile, or None. With `grow`, by growth from the first zoom on; otherwise from the nearest landing piece."""
@@ -218,7 +211,7 @@ class Map:
                 kind, (z, x, y) = piece
                 above = self.lanes((z - 1, x // 2, y // 2), grow) if kind == "g" else None
                 lanes = [
-                    Lane(self.file, self.library, piece, d, o, above[i] if above else None)
+                    Lane(self.file, piece, d, o, above[i] if above else None)
                     for i, (d, o) in enumerate(zip(drawing, other))
                 ]
             self.read[piece, grow] = lanes

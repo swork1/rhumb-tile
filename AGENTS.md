@@ -1,6 +1,6 @@
 # Rhumb Tile
 
-A vector map format, now at draft 0.11: the spec, sample files, and a small Python reader that checks them. A reader and writer come next. Do not start on them until the maintainer says so. Language: [Blood](https://blood-lang.org/).
+A vector map format, now at draft 0.12: the spec, sample files, and a small Python reader that checks them. A reader and writer come next. Do not start on them until the maintainer says so. Language: [Blood](https://blood-lang.org/).
 
 ## Route
 

@@ -6,7 +6,7 @@ import struct
 
 from streams import Bad, Bytes, Tables, need
 
-HEAD = 33
+HEAD = 41
 
 
 def whole(v, low, high):
@@ -15,6 +15,10 @@ def whole(v, low, high):
 
 def rising(v, low, high):
     return isinstance(v, list) and all(whole(z, low, high) for z in v) and all(a < b for a, b in zip(v, v[1:]))
+
+
+def named(v, most):
+    return isinstance(v, str) and len(v) <= most and re.fullmatch("[A-Za-z0-9_-]+", v) is not None
 
 
 def below(z, x, y):
@@ -28,15 +32,18 @@ class MapFile:
         self.get, self.size = get, size
         head = self.read(0, HEAD)
         need(head[:4] == b"RHMB", "not a Rhumb file")
-        need(head[4] == 2, "not this format number")
-        text, tables, root, pages, drawing = struct.unpack("<IIIdd", head[5:])
+        need(head[4] == 3, "not this format number")
+        text, tables, root, *rest = struct.unpack("<IIIddd", head[5:])
         need(text <= 2**20 and tables <= 2**20 and root <= 2**24, "description, tables or root page too long")
-        need(all(0 <= v < 2**53 and v == int(v) for v in (pages, drawing)), "bad length")
+        need(all(0 <= v < 2**53 and v == int(v) for v in rest), "bad length")
+        pages, drawing, other = map(int, rest)
         self.pages_at = HEAD + text + tables + root
-        self.drawing_at = self.pages_at + int(pages)
-        self.other_at = self.drawing_at + int(drawing)
-        need(self.other_at <= size, "file ends early")
+        self.drawing_at = self.pages_at + pages
+        self.other_at = self.drawing_at + drawing
+        self.speech_at = self.other_at + other
+        need(self.speech_at <= size, "file ends early")
         self.describe(self.read(HEAD, text))
+        need(self.languages or self.speech_at == size, "bytes after the other halves")
         self.tables = Tables(self.read(HEAD + text, tables))
         self.pieces, self.pages = {}, {}
         self.page(self.read(HEAD + text + tables, root), self.min, None)
@@ -61,8 +68,11 @@ class MapFile:
         need(rising(self.splits, self.min + 1, self.max), "bad splits")
         need(rising(fresh, self.min + 1, self.max), "bad fresh zooms")
         need(all(z in self.landing and z - 1 in self.landing for z in fresh), "a fresh zoom must stand between landing zooms")
-        version = info.get("version", "none")
-        need(isinstance(version, str) and re.fullmatch("[A-Za-z0-9_-]{1,64}", version), "bad version")
+        need(named(info.get("tables", "none"), 64), "bad tables id")
+        self.languages = info.get("languages", [])
+        need(isinstance(self.languages, list) and len(self.languages) <= 256, "bad languages")
+        need(all(named(code, 35) for code in self.languages), "bad languages")
+        need(len(set(self.languages)) == len(self.languages), "a language named twice")
         self.band, start = {}, self.min + 1  # for every zoom after the first: the first and last zoom of its band
         for z in range(self.min + 1, self.max + 1):
             if z in self.landing or z == self.max:
@@ -78,16 +88,18 @@ class MapFile:
     def page(self, data, zoom, top):
         need(len(data) <= 2**24, "page too long")
         b, under = Bytes(data), []
-        at = [self.drawing_at + b.varint(), self.other_at + b.varint()]
-        ends = [self.other_at, self.size]
+        starts, ends = [self.drawing_at, self.other_at], [self.other_at, self.speech_at]
+        if self.languages:
+            starts, ends = [*starts, self.speech_at], [*ends, self.size]
+        at = [start + b.varint() for start in starts]
         deepest = min([self.last] + [s - 1 for s in self.splits if s > zoom])
 
         def walk(place):
             for piece in self.begins(place):
                 where = []
-                for half in (0, 1):
+                for half in range(len(at)):
                     n = b.varint()
-                    need(n <= 2**26 and at[half] + n <= ends[half], "piece outside the file")
+                    need((n <= 2**26 or half == 2) and at[half] + n <= ends[half], "piece outside the file")
                     where.append((at[half], n))
                     at[half] += n
                 need(piece not in self.pieces, "piece listed twice")
@@ -116,7 +128,7 @@ class MapFile:
         need(b.at == len(data), "page too long")
 
     def find(self, piece):
-        """Where the halves of a piece are, or None when the map is empty there."""
+        """Where the halves of a piece and its language parts are, or None when the map is empty there."""
         z, x, y = piece[1]
         for split in self.splits:
             if split <= z:
@@ -129,11 +141,7 @@ class MapFile:
                     self.page(self.read(*where), split, place)
         return self.pieces.get(piece)
 
-    def half(self, piece, other):
-        """The lanes of one half of a piece."""
-        where = self.find(piece)
-        if where is None:
-            return None
-        b = Bytes(self.read(*where[other]))
+    def split(self, b):
+        """The lanes of a half or a language part: what is left of its bytes."""
         lengths = [b.varint() for _ in range(self.lanes - 1)]
         return [b.take(n) for n in lengths] + [b.take(len(b.data) - b.at)]

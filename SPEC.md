@@ -1,6 +1,6 @@
-# Rhumb Tile, draft 0.11
+# Rhumb Tile, draft 0.12
 
-This is a draft. Anything in it may change, and files made with it may stop working. Format number: **2**.
+This is a draft. Anything in it may change, and files made with it may stop working. Format number: **3**.
 
 A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests, or asks a server for them. For a gentler start with pictures, read [README.md](README.md).
 
@@ -44,20 +44,22 @@ Sums with fractions are done in 64-bit floats, one step at a time in the order g
 | Bytes | What |
 | --- | --- |
 | 4 | `RHMB` |
-| `u8` | Format number, 2 |
+| `u8` | Format number, 3 |
 | `u32` | Length of the description |
 | `u32` | Length of the tables |
 | `u32` | Length of the root page |
 | `f64` | Length of all other pages together |
 | `f64` | Length of all drawing halves together |
+| `f64` | Length of all other halves together |
 | | The description |
 | | The tables |
 | | The root page |
 | | The other pages |
 | | All drawing halves |
-| | All other halves, up to the end of the file |
+| | All other halves |
+| | All language parts, up to the end of the file |
 
-The two `f64` lengths must be whole numbers from 0 to 2^53. Everything before the description takes 33 bytes. A viewer usually gets the description, the tables and the root page in its first request, by asking for the first 16 KB.
+The three `f64` lengths must be whole numbers from 0 to 2^53. Everything before the description takes 41 bytes. If the map has no `languages`, the file must end where the other halves end. A viewer usually gets the description, the tables and the root page in its first request, by asking for the first 16 KB.
 
 ### The description
 
@@ -71,14 +73,15 @@ UTF-8 JSON, one object:
 | `lanes` | must | How many lanes every piece has, 1 to 16. |
 | `fresh` | may | Landing zooms that have no growth piece. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
 | `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, `a` for landing pieces and `g` for growth pieces (see [Pieces](#3-pieces)). It helps a viewer keep to a budget. |
-| `version` | may | A text that is different in every version of the map: 1 to 64 letters (`a` to `z`, `A` to `Z`), digits, `-` and `_`. For example a hash of everything after the description. A map needs one to be [on a server](#13-asking-a-server). |
+| `languages` | may | The languages that are [stored on their own](#languages): a list of codes, such as `["de", "es"]`. Each is 1 to 35 letters (`a` to `z`, `A` to `Z`), digits, `-` and `_`. All must be different. An empty list means the same as none. |
+| `tables` | may | The [tables id](#the-tables-id): 1 to 64 letters, digits, `-` and `_`. A map needs one to be [on a server](#13-asking-a-server). |
 | `name`, `credit` | may | The map's name, and the credit a viewer must show. |
 
 Other keys may be there. A reader skips keys it does not know.
 
 ### The tables
 
-The pieces are packed with **tables** of odds, which say how often each symbol comes up (see [Streams](#5-streams)). They are learned from the map itself and stored once, here. So a piece can only be read with the tables of its own file. A viewer that keeps pieces must not use them with another file, or with a newer version of the same file.
+The pieces are packed with **tables** of odds, which say how often each symbol comes up (see [Streams](#5-streams)). They are learned from the map itself and stored once, here. So a piece can only be read with the tables it was made with.
 
 First a varint: how long the tables are before packing. The rest is raw DEFLATE ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)). It must unpack to exactly that length, and must end where the tables end. Unpacked:
 
@@ -86,11 +89,19 @@ First a varint: how long the tables are before packing. The rest is raw DEFLATE 
 2. 1,180 `u8`: for each context of the shapes stream, which of these tables it uses, from 0.
 3. Properties and ids: tables as in 1.
 4. 295 `u8`: for each context of the properties stream in the drawing half, which of the tables in 3 it uses.
-5. 295 `u8`: the same for the two streams of the other half.
+5. 295 `u8`: the same for the two streams of the other half, and for language parts.
 
 The tables must end there. Contexts that the map never uses still name a table.
 
 How to choose the tables is up to the writer. One way is to count the symbols of the whole map in every context, let contexts that behave alike share a table, and stop at 64 tables of each kind. The tables themselves pack better when the odds are rounded to a few steps for each doubling.
+
+Every table should have odds for symbol 255. Then it can send any symbol, also one that never came up when the tables were learned.
+
+### The tables id
+
+`tables` in the description names everything that a viewer must know to read a piece. Two versions of a map must have different ids when any of these differ: the format number, the tables, `min`, `max`, `landing`, `fresh`, `lanes` or `languages`. They should have the same id when none of them do. For example, it can be a hash of all of these.
+
+When only the things on the map change, a writer should keep the tables of the version before, and so the id. Then pieces where nothing changed stay the same, byte for byte, and a viewer can keep them. New tables change every piece.
 
 ### Bands
 
@@ -104,13 +115,14 @@ A page is a run of varints:
 
 1. Where its first drawing half starts, counted from the start of all drawing halves.
 2. Where its first other half starts, counted from the start of all other halves.
-3. How many top places it has. For each: x, y, then its **walk**. Its zoom is `min` for the root page, and the split zoom for any other page. Every page but the root page has exactly one top place, and it must be the one it was found under.
-4. Where the pages below start, counted from the start of all other pages.
-5. The length of each page below, in the order the walk met them. They lie one after another.
+3. Only if the map has languages: where its first language part starts, counted from the start of all language parts.
+4. How many top places it has. For each: x, y, then its **walk**. Its zoom is `min` for the root page, and the split zoom for any other page. Every page but the root page has exactly one top place, and it must be the one it was found under.
+5. Where the pages below start, counted from the start of all other pages.
+6. The length of each page below, in the order the walk met them. They lie one after another.
 
 The walk of a place:
 
-1. For each piece that begins here, landing piece first, then growth piece: the length of its drawing half, then of its other half. The drawing halves lie one after another in this order, without gaps, and so do the other halves.
+1. For each piece that begins here, landing piece first, then growth piece: the length of its drawing half, then of its other half, then, only if the map has languages, of all its language parts together. The drawing halves lie one after another in this order, without gaps. So do the other halves, and so do the language parts.
 2. Nothing more if this is the last zoom where any piece begins. Otherwise a number from 0 to 15, one bit for each place below (bit 0 for number 0): set when any piece begins at that place or under it.
 3. For each set bit in order: the walk of that place, or, if that place is at a split zoom, nothing here and one more page below.
 
@@ -149,13 +161,37 @@ A growth piece bundles a place with every place below it in its band. That shrin
 
 Each piece has two halves, stored apart. The **drawing half** has the shapes and the properties that the map is drawn with. The **other half** has the other properties and the ids. The map's maker decides which properties go where, and may decide it by zoom. A viewer can draw with the first and get the second later.
 
+### Languages
+
+Names in many languages take a lot of room, and a viewer shows one or two of them. So a map can store languages on their own. Then a piece also has **language parts**: up to one for each language in the description. A language part holds the properties of that language, for the same features. They keep their full names, such as `name:es`. The name in the usual language of each place should stay in the two halves, so that a map can be drawn without any language part.
+
+The map's maker decides which properties go to which language. A layer must not have the same property in two parts of a piece, halves included. A piece has no part for a language that none of its tiles use. The other half says which language parts there are.
+
 Each half has **lanes**. A layer is in the same lane in the whole map. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
 
 From here on, everything is about one lane. "The tile above" means the same lane of the tile above.
 
 ## 4. Inside a piece
 
-A half is: the lengths of all its lanes but the last, as varints; then the lanes.
+A half or a language part begins with a few bytes that say [what belongs together](#what-belongs-together). Then come the lengths of all its lanes but the last, as varints; then the lanes.
+
+### What belongs together
+
+A map can be updated while someone looks at it. Then a viewer may hold an old piece and get a new one that builds on another version of it. These bytes show that, so that it is never drawn.
+
+**The drawing half** begins with tile ids. Every tile that a growth piece may build on has a **tile id**, a `u32` that is never 0. The id must be made from everything in the tile: its layers, features, shapes, ids and properties, their order, and which lane, half or language part each is in. So when any of that changes, the id changes. For example, it can be the first 4 bytes of a hash. (Two versions then get the same id by chance about once in 4 billion times.) A tile must have the same id in its landing piece as in its growth piece.
+
+1. Only if growth pieces begin at the zoom right after the last zoom of this piece: how many tiles this piece has at its last zoom (varint), then their ids, in the order of [the list of places](#6-the-list-of-places).
+2. Only in a growth piece: the id (`u32`) of the tile above, as it was when this piece was made, or 0 if there was none.
+
+**The other half** begins with:
+
+1. The CRC-32 of the drawing half of the same piece, all its bytes, as a `u32`. This is the CRC-32 of zip and PNG files ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952#section-8)).
+2. Only if the map has languages: how many language parts this piece has (varint). For each, in the order of `languages`: how much higher its number in that list is than the one before (varint; the first counts from 0), and its length in bytes (varint), which must not be 0. The parts lie in the file one after another in this order, and their lengths must add up to the length in the page.
+
+**A language part** begins with the same CRC-32 as the other half.
+
+A reader must compare the id of the tile above, and each CRC-32. If one does not fit, the pieces are not from the same version, and it must not use them together. [Asking a server](#13-asking-a-server) says what a viewer does then.
 
 ### A lane of the drawing half
 
@@ -168,6 +204,10 @@ A half is: the lengths of all its lanes but the last, as varints; then the lanes
 ### A lane of the other half
 
 The same without the layer names: text lengths, two stream heads, the texts, two streams. The streams are **other properties** and **ids**.
+
+### A lane of a language part
+
+Like a lane of the other half, but with one stream: text lengths, one stream head, the texts, one stream. The stream is **other properties**.
 
 ### Texts
 
@@ -469,6 +509,8 @@ Then its ids, from the ids stream. For each layer: `sym(257)`. If it is 0, all i
 
 An id must be from 0 to 2^64 - 1.
 
+**A language part** has the same tiles, layers and features too. It is read like the properties of the other half, steps 1 to 3 above, and has no ids. "The layer above" is now the part of the same language. If the piece of the tile above has no part for this language, all its layers are without properties here.
+
 ## 10. What a reader must check
 
 A reader must never crash, hang or read outside the file, whatever the bytes are. It must check every rule above that says *must*, and:
@@ -481,7 +523,7 @@ A reader must never crash, hang or read outside the file, whatever the bytes are
 - the [limits](#11-limits), before setting memory aside;
 - at the end of a piece, that both streams of each lane are used up as described in [Streams](#5-streams), and all texts are used.
 
-There is no checksum. Most damage breaks one of these rules, but a changed letter in a name does not.
+The CRC-32 shows that pieces belong together, and most damage to a drawing half. There is none for the other half or the language parts themselves. Most damage there breaks one of these rules, but a changed letter in a name does not.
 
 When a check fails, the reader refuses the piece, or the page, or the file, and says so. It must not show a part of a broken piece. A reader may stop in the middle of a growth piece when it does not need the last zooms; then it cannot do the checks at the end.
 
@@ -495,7 +537,8 @@ When a check fails, the reader refuses the piece, or the page, or the file, and 
 | Description | 1 MiB |
 | Tables, packed and unpacked | 1 MiB each |
 | One page | 16 MiB |
-| One half of a piece | 64 MiB |
+| One half of a piece, one language part | 64 MiB |
+| Languages | 256 |
 | Text length of a lane | 64 MiB |
 | Features, parts, points, triangles, texts | 2^22 each for a tile's lane |
 | Layers in a tile, columns in a layer | 4,096 each |
@@ -523,29 +566,38 @@ A map on a server has an address, such as `https://example.com/city`. It must no
 
 **A piece** has an address like this:
 
-`https://example.com/city/v5/map/full/12/654/1583`
+`https://example.com/city/7cf4a61d/map/full/12/654/1583`
 
 | Part | What |
 | --- | --- |
 | `https://example.com/city` | The map's address. |
-| `v5` | The `version` in the description. |
-| `map` | `map` for the drawing half of the piece, `details` for the other half. |
+| `7cf4a61d` | The tables id, `tables` in the description. |
+| `map` | `map` for the drawing half of the piece, `details` for the other half, `language-` and a code for a language part, such as `language-es`. |
 | `full` | `full` for a landing piece, `added` for a growth piece. |
 | `12/654/1583` | The place: zoom, x and y. |
 
-The answer is that half, as it is in the file.
+The answer is that half or language part, as it is in the file.
 
 | Status | Means |
 | --- | --- |
 | 200 | Here it is. |
-| 204 | The map is empty at this place and at all places below it. |
-| 404 | Anything else: no such map, not this version, or a kind of piece that does not begin at this zoom. |
+| 204 | The map is empty at this place and at all places below it. Or, for a language part: this piece has none for this language. |
+| 304 | Nothing changed, see below. |
+| 404 | Anything else: no such map, another tables id, a language the map does not have, or a kind of piece that does not begin at this zoom. |
 
-**When the map changes,** its version changes, and so does the address of every piece. So a viewer never mixes old pieces with new ones, even when its browser still has old ones. A server must never answer with a piece of another version. When a viewer gets 404 for a piece, it asks for the start again. If that has a new version, it must drop the pieces it has.
+**Has this changed?** A map can change while its tables id stays the same. So with every 200 answer, the start included, a server must send an `ETag` that is made from the bytes of that answer, such as a hash of them. When a request has an `If-None-Match` with that same `ETag`, the server must answer 304, without the bytes. Browsers do their side of this by themselves. So after an update, a viewer downloads only the pieces that changed.
 
-**Keeping answers:** the pieces of a version never change. A server should let viewers keep them for good, with `Cache-Control: public, max-age=31536000, immutable`, also for 204. The start can change, so it should say `Cache-Control: no-cache`.
+**Keeping answers:** a server should send `Cache-Control: no-cache` with every answer. That lets a viewer keep it, but it must ask before using it again. If updates may show up later, a server can send `max-age` with a number of seconds instead, and save those questions. That is safe, because a viewer notices [pieces that do not belong together](#what-belongs-together).
 
-Pieces are packed already, so a server should not compress them again. To be used by web pages on other sites, a server must send `Access-Control-Allow-Origin`.
+**When the tables id changes,** the address of every piece changes too, so a viewer never reads a piece with the wrong tables. A server must never answer with a piece of another tables id. When a viewer gets 404 for a piece, it asks for the start again. If that has a new id, the viewer must drop the pieces it has.
+
+**When pieces do not belong together,** a viewer must not draw them together. It asks again for all pieces of that tile, this time without using any answer it kept. In a browser, that is `fetch` with `cache: "reload"`. If they still do not fit after a few tries, it keeps what it was showing. A 204 for a language part that the other half says is there, or the other way round, is the same case.
+
+A server must make each answer from one version of the map, never from two.
+
+**A plain file** can change too. A viewer that reads one should compare the `ETag` of every answer with that of the first. If it is different, the file has changed, and the viewer starts over.
+
+Pieces are packed already, so a server should not compress them again. To be used by web pages on other sites, a server must send `Access-Control-Allow-Origin`. For a plain file it should also send `Access-Control-Expose-Headers: ETag`, or a viewer on another site cannot see the `ETag`.
 
 ## Appendix A: contexts
 
@@ -617,48 +669,50 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 | 285, 286, 287, 288 | number | Features, points, parts, triangles |
 | 289 | zigzag | Lowest x and y |
 | 290 | number | Texts, drawing half |
-| 292 | number | Texts, other half |
-| 294 | symbol | Properties in the other half |
+| 292 | number | Texts, other half and language parts |
+| 294 | symbol | Properties in the other half or language part |
 
 ## Appendix B: a small file, byte by byte
 
-[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 285 bytes. Bytes are written in hexadecimal.
+[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 297 bytes. Bytes are written in hexadecimal.
 
 | At | Bytes | What |
 | --- | --- | --- |
 | 0 | `52 48 4d 42` | `RHMB` |
-| 4 | `02` | Format number 2 |
+| 4 | `03` | Format number 3 |
 | 5 | `62 00 00 00` | The description has 98 bytes |
 | 9 | `3f 00 00 00` | The tables have 63 bytes |
 | 13 | `08 00 00 00` | The root page has 8 bytes |
 | 17 | 8 × `00` | There are no other pages |
 | 25 | `00 00 00 00 00 80 50 40` | All drawing halves together: 66 bytes, as `f64` |
-| 33 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[66],"g":[0]}}` |
-| **131** | | **The tables** |
-| 131 | `f8 11` | They have 2,296 bytes before packing |
-| 133 | 61 bytes | The packed tables, see below |
-| **194** | | **The root page** |
-| 194 | `00 00` | Both kinds of halves start at 0 |
-| 196 | `01 00 00` | One top place: x 0, y 0 |
-| 199 | `42 11` | Its landing piece: 66 and 17 bytes. No piece begins further in, so nothing follows about places below |
-| 201 | `00` | Pages below would start at 0; there are none |
-| **202** | | **The drawing half** |
-| 202 | `1b 1a` | Texts: 27 bytes, packed into 26 |
-| 204 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
-| 208 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
-| 212 | `01` | One layer name: |
-| 213 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
-| 220 | `80 20` | Extent 4,096 |
-| 222 | `02` | Version 2 |
-| 223 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
-| 249 | `bc ca 00 04 fa f0` | Shapes stream |
-| 255 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
-| **268** | | **The other half** |
-| 268 | `00` | No texts |
-| 269 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
-| 273 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
-| 277 | `2c c0 02 00` | Other properties stream |
-| 281 | `58 3c d3 02` | Ids stream |
+| 33 | `00 00 00 00 00 00 35 40` | All other halves together: 21 bytes, as `f64`. This map has no languages, so nothing comes after them |
+| 41 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[66],"g":[0]}}` |
+| **139** | | **The tables** |
+| 139 | `f8 11` | They have 2,296 bytes before packing |
+| 141 | 61 bytes | The packed tables, see below |
+| **202** | | **The root page** |
+| 202 | `00 00` | Both kinds of halves start at 0 |
+| 204 | `01 00 00` | One top place: x 0, y 0 |
+| 207 | `42 15` | Its landing piece: 66 and 21 bytes. No piece begins further in, so nothing follows about places below |
+| 209 | `00` | Pages below would start at 0; there are none |
+| **210** | | **The drawing half** |
+| 210 | `1b 1a` | Texts: 27 bytes, packed into 26 |
+| 212 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
+| 216 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
+| 220 | `01` | One layer name: |
+| 221 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
+| 228 | `80 20` | Extent 4,096 |
+| 230 | `02` | Version 2 |
+| 231 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
+| 257 | `bc ca 00 04 fa f0` | Shapes stream |
+| 263 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
+| **276** | | **The other half** |
+| 276 | `d2 be 26 6b` | The CRC-32 of the drawing half, as `u32` |
+| 280 | `00` | No texts |
+| 281 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
+| 285 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
+| 289 | `2c c0 02 00` | Other properties stream |
+| 293 | `58 3c d3 02` | Ids stream |
 
 The tables: one for shapes, and one for properties and ids. So every context uses table 0. The odds that are not 0:
 

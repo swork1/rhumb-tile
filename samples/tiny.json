@@ -1,0 +1,6 @@
+{
+"0-0-0": [
+  {"name": "trails", "extent": 4096, "version": 2, "features": [
+    {"type": 2, "id": "25", "parts": [[[1000,2000],[1040,2010],[1090,2005]]], "closed": [false], "properties": {"name": "Blue Lake", "km": 2.5}}]}
+]
+}

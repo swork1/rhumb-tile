@@ -1,0 +1,662 @@
+# Rhumb Tile, draft 0.1
+
+This is a draft. Anything in it may change, and files made with it may stop working. Format number: **1**.
+
+A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests. For a gentler start with pictures, read [README.md](README.md).
+
+**Must** marks a rule. A file that breaks one is not a Rhumb file, and a reader must refuse the part that breaks it.
+
+1. [Words and numbers](#1-words-and-numbers)
+2. [The map file](#2-the-map-file)
+3. [Pieces](#3-pieces)
+4. [Inside a piece](#4-inside-a-piece)
+5. [Streams](#5-streams)
+6. [The list of places](#6-the-list-of-places)
+7. [Shapes](#7-shapes)
+8. [Properties](#8-properties)
+9. [Ids](#9-ids)
+10. [What a reader must check](#10-what-a-reader-must-check)
+11. [Limits](#11-limits)
+12. [What does not come back](#12-what-does-not-come-back)
+13. [Not in this draft](#13-not-in-this-draft)
+
+Appendices: [A: contexts](#appendix-a-contexts), [B: the library file](#appendix-b-the-library-file), [C: a small file, byte by byte](#appendix-c-a-small-file-byte-by-byte)
+
+## 1. Words and numbers
+
+**Place:** a square of the map, named by zoom, x and y, written `z-x-y`. Zoom 0 is the whole world in web Mercator; x grows to the east and y to the south. A place has four **places below** it, one zoom further in. They are always visited in this order: `(2x, 2y)`, `(2x+1, 2y)`, `(2x, 2y+1)`, `(2x+1, 2y+1)`, and called number 0, 1, 2 and 3.
+
+**Tile:** what the map holds for one place: a list of layers. A **layer** has a name, an extent (the tile's width in its own units), a version number and a list of **features**. A feature has a type (0 unknown, 1 points, 2 lines, 3 areas), an id, a list of **parts**, and **properties** (name and value). A part is one point, one line, or one **ring** of an area. A ring's first point is not repeated at its end.
+
+| Written here | Means |
+| --- | --- |
+| `u8`, `u16`, `u32`, `f64` | Whole numbers of 1, 2 and 4 bytes, and a 64-bit float. Lowest byte first. |
+| `varint` | A whole number, 7 bits a byte, lowest first. The top bit is set on every byte but the last. At most 8 bytes, and below 2^53. |
+| `zigzag(u)` | A number that may be negative, sent as `u`: `u/2` when `u` is even, `-(u+1)/2` when odd. |
+| `bits(v)` | How many binary digits `v` has: 0 for 0, 1 for 1, 3 for 5. |
+| `round(v)` | The nearest whole number. Halves go up. |
+| `a mod b`, `floor` | As usual. |
+
+Sums with fractions are done in 64-bit floats, one step at a time in the order given.
+
+## 2. The map file
+
+| Bytes | What |
+| --- | --- |
+| 4 | `RHMB` |
+| `u8` | Format number, 1 |
+| `u32` | Length of the description |
+| `u32` | Length of the root page |
+| `f64` | Length of all other pages together |
+| `f64` | Length of all drawing halves together |
+| | The description |
+| | The root page |
+| | The other pages |
+| | All drawing halves |
+| | All other halves, up to the end of the file |
+
+The two `f64` lengths must be whole numbers from 0 to 2^53. The first five fields take 29 bytes. A viewer usually gets the description and the root page in its first request, by asking for the first 16 KB.
+
+### The description
+
+UTF-8 JSON, one object:
+
+| Key | | What |
+| --- | --- | --- |
+| `min`, `max` | must | The first and last zoom. |
+| `landing` | must | The landing zooms (see [Pieces](#3-pieces)), lowest first. Must include `min`. |
+| `splits` | must | The zooms where a new page begins, lowest first, each above `min` and at most `max`. May be empty. |
+| `lanes` | must | How many lanes every piece has, 1 to 16. |
+| `fresh` | may | Landing zooms that have no growth piece. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
+| `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, for each kind of piece. It helps a viewer keep to a budget. |
+| `name`, `credit` | may | The map's name, and the credit a viewer must show. |
+
+Other keys may be there. A reader skips keys it does not know.
+
+### Bands
+
+The landing zooms cut the zooms after `min` into **bands**. A band starts at the zoom right after a landing zoom, or right after `min`, and ends at the next landing zoom, or at `max`. With zooms 0 to 6 and landing zooms 0, 1, 2 and 4, the bands are 1, 2, 3–4 and 5–6.
+
+### Pages
+
+A page says where pieces are. It covers one or more **top places** and all places below them, down to the zoom before the next split, or to the last zoom where any piece begins, whichever comes first. The last zoom where a piece begins is the highest of `min`, all landing zooms and all band starts.
+
+A page is a run of varints:
+
+1. Where its first drawing half starts, counted from the start of all drawing halves.
+2. Where its first other half starts, counted from the start of all other halves.
+3. How many top places it has. For each: x, y, then its **walk**. Its zoom is `min` for the root page, and the split zoom for any other page. Every page but the root page has exactly one top place, and it must be the one it was found under.
+4. Where the pages below start, counted from the start of all other pages.
+5. The length of each page below, in the order the walk met them. They lie one after another.
+
+The walk of a place:
+
+1. For each piece that begins here, landing piece first, then growth piece: the length of its drawing half, then of its other half. The drawing halves lie one after another in this order, without gaps, and so do the other halves.
+2. Nothing more if this is the last zoom where any piece begins. Otherwise a number from 0 to 15, one bit for each place below (bit 0 for number 0): set when any piece begins at that place or under it.
+3. For each set bit in order: the walk of that place, or, if that place is at a split zoom, nothing here and one more page below.
+
+A page must end exactly where its last number ends. A place that no walk names has no pieces, so the map is empty there.
+
+## 3. Pieces
+
+Every tile is in the file once or twice, always inside a piece.
+
+- **Landing piece** `a/z-x-y`: one place on its own. There is one for every place at a landing zoom.
+- **Growth piece** `g/z-x-y`: a place at the first zoom of a band and all places below it, down to the end of the band. It holds only what is new since the tile above. There is one for every place at the start of a band, unless that zoom is in `fresh`.
+
+So the pieces for a tile follow from the landing zooms alone. No list of names is needed. For a tile at zoom `z`:
+
+- `z` is a landing zoom: its landing piece.
+- Otherwise: the growth piece of its band, on top of the tile above that piece. The band starts right after a landing zoom, so that tile is in a landing piece. Two pieces are enough for any tile.
+- The tile above is already here: the growth piece of its band alone.
+
+Both ways give the same tile. A landing piece must hold the same layers, properties, features and texts in the same order as the growth piece does, because growth further in may lean on either one.
+
+Each piece has two halves, stored apart. The **drawing half** has the shapes and the properties that the map is drawn with. The **other half** has the other properties and the ids. The map's maker decides which properties go where, and may decide it by zoom. A viewer can draw with the first and get the second later.
+
+Each half has **lanes**. A layer is in the same lane in the whole map. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
+
+From here on, everything is about one lane. "The tile above" means the same lane of the tile above.
+
+## 4. Inside a piece
+
+A half is: the lengths of all its lanes but the last, as varints; then the lanes.
+
+### A lane of the drawing half
+
+1. **Text length** (varint), before packing. If it is not 0: **packed length** (varint), 0 when the text is not packed.
+2. **Head of the shapes stream**, then **head of the properties stream** (see [Streams](#5-streams)).
+3. **Layer names:** how many (varint). For each: length of the name (varint), the name in UTF-8, extent (varint), version (varint).
+4. **The texts.**
+5. **The shapes stream**, then **the properties stream**.
+
+### A lane of the other half
+
+The same without the layer names: text lengths, two stream heads, the texts, two streams. The streams are **other properties** and **ids**.
+
+### Texts
+
+The texts are values written as JSON and joined by commas, with nothing around them: `"Blue Lake","gravel",12.5,true`. Each is a text, a number, `true` or `false`. Numbers are read as 64-bit floats. If the packed length is not 0, the texts are packed with raw DEFLATE ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)) and must unpack to exactly the text length.
+
+The first tile in the lane uses the first texts, the next tile the ones after, and so on. There must be exactly as many texts as all tiles together use.
+
+## 5. Streams
+
+A stream is a run of small **symbols** (0 to 255), packed with rANS, an [entropy coder by Jarek Duda](https://arxiv.org/abs/1311.2540), plus some bits that are stored as they are. Every symbol is read in a **context**: a number that says what kind of thing comes next. It picks the table of odds for that symbol. The tables are not in the file. They are in the **library**, which is part of this format and ships with every reader: [library.bin](library.bin), described in [Appendix B](#appendix-b-the-library-file).
+
+The library has one set of tables for shapes, and one for properties and ids. It also has **map types**: lists that give every context a table. There is one group of map types for the shapes stream, one for the properties stream of the drawing half, and one for both streams of the other half.
+
+### The head of a stream
+
+All varints, except where noted: number of **words**, number of **rare bytes**, **length** of the stream in bytes, **map type**, and number of **changes**. Then each change: how much higher its context is than the one before (varint; the first counts from 0), and its table (`u8`). After the changes, each named context uses its new table instead of the map type's. Contexts must go up.
+
+### The body of a stream
+
+| Bytes | What |
+| --- | --- |
+| `u32` | The starting state. Must be at least 32,768 and below 2^31. |
+| 2 × words | The words, each a `u16`. |
+| rare bytes | Symbols that their table has no odds for. |
+| the rest | Plain bits. The first bit is the lowest bit of the first byte. |
+
+A table gives each symbol its odds: a number out of 2,048, where 0 means it cannot come. The odds of a table add up to 2,048. The **start** of a symbol is the sum of the odds of all symbols before it.
+
+To read a symbol in a context, with state `x`:
+
+1. `low = x mod 2048`. The symbol `s` is the one with `start(s) <= low < start(s) + odds(s)`.
+2. `x = odds(s) * floor(x / 2048) + low - start(s)`.
+3. If `x < 32768`: `x = x * 65536 + the next word`.
+4. If `s` is 255, the symbol is the next rare byte instead.
+
+To read `n` **plain bits**, take the next `n` bits; the first is the lowest.
+
+To read a **number** in a context, read a symbol `s`:
+
+- `s < 128`: the number is `s`.
+- `128 <= s <= 227`: let `e = floor((s - 128) / 4) + 7`. The number is `2^e + ((s - 128) mod 4) * 2^(e-2)`, plus `e - 2` plain bits.
+- `s = 228`: 53 plain bits.
+- Anything else is an error.
+
+`sym(c)` below means: read a symbol in context `c`. `num(c)`: read a number. `zig(c)`: read a number and take its `zigzag`.
+
+A piece can hold several tiles. They share the streams: each carries on where the one before stopped. After the last tile, the state must be 32,768, all words and rare bytes must be used, and what is left of the plain bits must be less than 8 bits, all 0.
+
+## 6. The list of places
+
+The drawing half says which places are in the piece. Read them zoom by zoom, starting with the piece's own place, from the properties stream. For each place:
+
+1. `sym(281)`: 1 if there is a tile here, 0 if not. A place without a tile can still have tiles below it.
+2. If this zoom is not `max`: `num(280)`, from 0 to 15: which places below have a tile at or under them, as in a page. If this zoom is not the last of the piece, those places come in the next round, in this order.
+3. If there is no tile, go on to the next place.
+4. `num(282)`: the number of layers. `num(290)`: the number of texts this tile brings.
+5. For each layer, its **head**:
+
+| Read | What |
+| --- | --- |
+| `num(283)` | Which of the lane's layer names, from 0. A tile must not have two layers with one name. |
+| `num(284)` | Flags, see below. |
+| `num(285)` | Number of features. |
+| `num(286)` | Number of points in all parts together. |
+| `num(287)` | Number of parts. |
+| `num(288)` | Number of triangles. |
+| `zig(289)`, `zig(289)` | Only for start mode 2 and 3: the lowest x and y. |
+
+| Flag | Name | What |
+| --- | --- | --- |
+| 1 | properties | This layer has properties in the drawing half. |
+| 2 | open rings | Some rings are not closed. |
+| 4 | wide | Coordinates may be beyond ±32,767. Without this flag, none may be. |
+| 8 | repeats | Parts may repeat points sent before. |
+| 16, 32 | start mode | 0 to 3: how the first point of a part is sent. |
+| 64 | grows | Parts may follow parts of the tile above. |
+
+6. For each layer in turn: its shapes, from the shapes stream, and, if its flag says so, its properties, from the properties stream.
+
+The landing piece never has layers with the *grows* flag. In a growth piece, a layer with that flag must have a layer with the same name and the same extent in the tile above. That one is called **the layer above**.
+
+## 7. Shapes
+
+A layer's shapes are read feature by feature. **Area** below is 1 for type 3, else 0.
+
+These carry over from one feature to the next, and start fresh in every layer: the previous type (starts at 0), the length class `l` (0), the start class `s` (9), the current position (0, 0), the start position (0, 0), the path position (0), the last followed part (-1) and whether the last part followed (0).
+
+For each feature:
+
+1. Its type: `sym(0 + previous type)`, 0 to 3.
+2. Its number of parts: `num(4 + type)`.
+3. For areas, for each part: its **role**, `sym(24 + previous role)`; the previous role starts at 0 in each feature. 0 is the outline of a new shape, 1 is a hole in the shape before it, 2 is kept but not drawn. If the *open rings* flag is set, `sym(27)` follows each role: 1 when this ring is open. An open ring is a list of points that does not end where it began. A viewer that draws the border of an area always draws its last side too, back to the first point, for open rings as well.
+4. For each part, its number of points: `num(8 + type * 4 + l)`. Then `l = min(3, floor(bits(number) / 2))`.
+5. For each part with at least one point, its points.
+6. For areas, for each shape in order, its triangles.
+
+### The points of a part
+
+If the *grows* flag is set, first read `sym(784 + type * 2 + last part followed)`. If it is 1, this part [follows a part of the tile above](#following-the-tile-above). Otherwise, and without the flag, it is sent on its own, as follows.
+
+**The first point** depends on the start mode:
+
+- **Mode 0 and 1:** `dx = zig(44 + mode * 44 + type * 11 + s)`. Then `s = min(10, bits(|dx|))`, and `dy = zig(132 + mode * 33 + t * 11 + s)`, where `t` is 0 for types 0 and 1, 1 for lines and 2 for areas. In mode 0, the point is the current position plus `(dx, dy)`. In mode 1 it is the start position plus `(dx, dy)`, and becomes the new start position.
+- **Mode 2:** `x = lowest x + num(40)`, `y = lowest y + num(41)`.
+- **Mode 3:** add `num(40)` to the path position, which must stay below 2^32. Its even bits (bit 0, 2, 4 and so on) make up `x - lowest x`, its odd bits `y - lowest y`.
+
+**The second point:** `dx = zig(198 + type)`, `dy = zig(202 + min(9, bits(|dx|)) + area * 10)`.
+
+**Every point after that** is sent as a move, turned so that the last move always points the same way. Let `(px, py)` be the last move. Let `swap` be true when `|py| > |px|`, `A` the larger and `B` the smaller of `|px|` and `|py|`. The **slope** is 0 when `B = 0`, 1 when `4B < A`, 2 when `2B < A`, else 3.
+
+1. Read a symbol in context `222 + area * 40 + min(9, bits(A)) * 4 + slope`.
+2. In areas, 240 to 248 means that this move undoes the one before the last. Let `(qx, qy)` be the move before the last one, or (0, 0) if there was none, and `r = symbol - 240`: `dx = floor(r / 3) - 1 - qx`, `dy = r mod 3 - 1 - qy`.
+3. Otherwise finish the symbol as a number and take its zigzag: `u`. Then `w = zig(302 + area * 80 + min(9, bits(|u|)) * 8 + (4 if u < 0) + slope)`.
+   - Without `swap`: `dx = u`, or `-u` if `px < 0`; `dy = w`, or `-w` if `py < 0`.
+   - With `swap`: `dy = u`, or `-u` if `py < 0`; `dx = w`, or `-w` if `px < 0`.
+
+After each part with points, the current position is its last point. A ring's closing point does not count.
+
+### Repeating points
+
+With the *repeats* flag, lines and areas can say "the same points as before". Borders between two areas are sent once this way, and walked back the second time.
+
+Every finished part of type 2 or 3 is remembered, also when it followed the tile above. Each has a **walk list**, with an **end** at both sides:
+
+- A closed ring of points `p0 … pm`: end `pm`, then `p0 … pm`, then `p0`, then end `p1` (`p0` if the ring has one point).
+- A line or an open ring: end `p0`, then `p0 … pm`, then end `pm`.
+
+`run` starts at 0 for every part. Before each point but the first, in parts of type 2 and 3 that do not follow the tile above:
+
+1. `asked = 0`. If `run > 0`: `sym(34 + min(3, run - 1))`. If it is 1, take one more step along the same walk list in the same direction; the point there is the next point. Set `run` to 0 if this was an end, else add 1. If it is 0, set `run = 0` and `asked = 1`.
+2. If that gave no point, look for the current point (the one just before) among the points of all remembered parts. If it is there, take the one sent last, and read `sym(38 + asked)`: 0 no, 1 the next point is the one before it in its walk list, 2 the one after it. For 1 or 2, start a walk there in that direction, and set `run` to 0 if this was an end, else to 1.
+3. If neither gave a point, send the point as described above.
+
+Moves are counted for these points too: they are the last move for the point after them. Only the points `p0 … pm` themselves are looked for, not the repeated ones around them. Parts that are not finished yet are not looked at.
+
+### Following the tile above
+
+The tile above is a map of the same place in less detail. Here a part takes a part of the layer above and sends only what is different.
+
+**The parts to follow.** Go through all parts of the layer above in order. Turn each point into this tile's units: `x = 2 * X - qx * extent`, `y = 2 * Y - qy * extent`, where `qx` and `qy` are 0 or 1: this place's x and y, mod 2. Leave out a part without points, and a part that lies wholly beyond 512 units outside this tile: its highest x or y is below -512, or its lowest x or y is above extent + 512. Number the rest from 0.
+
+**Which one:** its number is the last followed part + 1 + `zig(797 + type)`. That is now the last followed part. It must exist and belong to a feature of the same type. `M` is its number of points. It is a **loop** when it is a closed ring.
+
+A feature's **parent** is the feature that its first following part follows. Features without one have no parent.
+
+**A nudge** is `r = sym(c)`, from 0 to 8, and means `(floor(r / 3) - 1, r mod 3 - 1)`.
+
+**Points (type 1):** the part must have one point. It is the point above plus a nudge from context 807.
+
+**All other types:** let `m` be this part's number of points.
+
+1. `j = num(801 + area)`: the first point above that is used. Must be below `M`.
+2. `i = num(803 + area)`: which of our points that is. Must be below `m`.
+3. Our point `i` is the point above at `j`, plus a nudge from context `805 + area`.
+4. For our points before it, from `i - 1` down to 0: `dx = zig(1150 + area)`, `dy = zig(1152 + area * 10 + min(9, bits(|dx|)))`. The point is the one after it plus `(dx, dy)`.
+5. While our last point is not reached, take a step:
+   - Let `(x, y)` be our current point, and `next` the point above at `j + 1`; in a loop, 0 comes after `M - 1`. If there is one, `N` is the larger of `|next.x - x|` and `|next.y - y|`, and `out` is 1 if `next` is outside the tile (below 0 or above extent). If there is none, both are 0.
+   - `op = sym(808 + ((area * 4 + before) * 2 + out) * 11 + min(10, bits(N)))`. `before` is 0 for the first step. Afterwards it is 1 if the last step had new points, plus 2 if it had skipped points.
+   - **`op` is 45:** we leave the part above for good. All points still missing are moves, sent as [every point after the second](#the-points-of-a-part), but without the 240 to 248 case. The first of them uses our last move, or (0, 0) if there is only one point so far.
+   - **`op` is 0 to 44:** `new = floor(op / 5)`, plus `num(988)` if that is 8. `skipped = op mod 5`, plus `num(989)` if that is 4. Move `j` on by `1 + skipped`. All moves of `j` together must be at most `M` in a loop, and must stay below `M` otherwise. The next shared point, the **target**, is the point above at `j` plus a nudge from context `805 + area`. First come the `new` points between, then the target. They must fit in our `m` points.
+
+**New points between two shared ones.** For each, with `left` counting down from `new` to 1:
+
+1. Let `(dx, dy)` go from our current point to the target. Let `swap` be true when `|dy| > |dx|`. `A` is the longer of the two and `B` the other, both with their sign. `L = |A|`.
+2. `k` is 0 when `L < 16`, else `bits(L) - 4`. `g`, for the contexts, is `area * 3 + min(3, left) - 1`.
+3. `a = sym(990 + g * 16 + h)`, where `h` is `floor(L / 2)` when `L < 16`, else `floor(L / 2^k)`.
+   - If it is 200: let `v = num(1086)`. `a` is `-(v + 1) / 2` when `v` is odd, else `L + v / 2`.
+   - Otherwise it must be at most 15, and if `k > 0`: `a = a * 2^k` plus `k` plain bits.
+4. `w = zig(1090 + g * 10 + min(9, bits(L)))`. If `L > 0`, add `round(B * a / L)`.
+5. If `A < 0`, `a = -a`. The new point is the current point plus `(a, w)`, or plus `(w, a)` with `swap`.
+
+In start mode 1, the first point of a part that followed becomes the start position.
+
+### Triangles
+
+To fill an area, a graphics card needs triangles. The file says how to cut each shape, so a viewer does not have to work it out.
+
+A shape is a part with role 0 and all parts with role 1 after it, up to the next role 0. Parts with role 2 are skipped. A part with role 1 must have a shape to belong to. The shapes come in the order of their outlines. For each: `how = sym(28)`.
+
+| `how` | What |
+| --- | --- |
+| 0 | A clean shape: every triangle turns the right way (`turn` below is 1 or 0). |
+| 1 | No triangles. |
+| 2 | Any other shape: it crosses itself, has a hole outside its outline, or goes the other way round. |
+
+Both are read the same way, with **fold marks**. With 2 the file only says more: a mark at every corner, and which triangles to leave out.
+
+The number of triangles in the layer's head is the sum of `N - 2` over the shapes with fold marks, with `N` as below. Triangles that are left out count too.
+
+Walk around the shape and keep a stack of corners. At each corner, the mark says how many triangles end there. Each triangle joins the new corner to the top two of the stack and drops the top one.
+
+Every ring of the shape must have at least 3 points. The walk goes along the outline from its first point. At some corners it crosses to a hole, goes all around it, and crosses back. With `h` holes and `c` corners in all rings together, the walk has `N = c + 2h` stops. `turn(a, b, c)` is the sign (-1, 0 or 1) of `(bx - ax) * (cy - ay) - (by - ay) * (cx - ax)`.
+
+If there are holes, start with `wait = num(29)`, which must be at least 1.
+
+At each stop, at corner `c`:
+
+1. How many triangles end here, `m`:
+   - At the last stop, `N`: the stack's height less 1.
+   - Otherwise, if the stack has at least 2 corners, `a` below `b` on top, and either `how` is 2 or `turn(a, b, c) >= 0`: `m = num(mark context)`. It must be less than the stack's height.
+   - Otherwise 0.
+2. `m` times: take `b` off the stack; with `a` now on top, `a, b, c` is a triangle.
+   - If `turn(a, b, c)` is 0, its corners are on one line. It covers nothing, so a viewer may skip it.
+   - Otherwise, if `how` is 2, read `sym(32)`, or `sym(33)` if the turn is -1. 0: draw the triangle. 1: leave it out.
+3. Put `c` on the stack.
+4. Take 1 from `wait`. If it is now 0, cross to a hole:
+   - `num(30)` says which: 0 for the nearest one not visited yet, 1 for the next nearest, and so on. The distance is `dx² + dy²` from `c` to the hole's **leftmost** corner: the lowest x, then the lowest y, then the first. If two are as near, the first in the file comes first.
+   - `t = num(31)` says where to start: 0 at its leftmost corner, otherwise at its corner number `t - 1`.
+   - If holes are left, `wait = num(29)`, at least 1.
+   - Walk the hole from that corner all around and back to that same corner: one stop more than it has corners. This can cross to other holes in the same way.
+   - Then stop at `c` once more, as a new stop.
+
+All holes must be visited, and there must be exactly `N` stops.
+
+**The mark context** is `462 + 108 * size + 36 * last + 12 * (turn(b, c, next) + 1) + 4 * (turn(a, c, next) + 1) + under`:
+
+- `size` is 0 when `N` is 3, 1 when `N` is 4, else 2.
+- `last` is `m` of the stop before this one, at most 2. It starts at 0.
+- `next` is the corner after `c` in its own ring; the first comes after the last.
+- `under` is `turn(u, a, c) + 1`, where `u` is the corner below `a` on the stack, or 3 if there is none.
+
+## 8. Properties
+
+A layer's properties are sent column by column. A **column** is one property of all features: a name, and for each feature a value or nothing. A feature without a value does not have that property.
+
+A tile's **texts** are the ones it brings, numbered from 0. `seen` counts how many of them came up so far. It starts at 0 and runs on through all layers of the tile. The first use of a text must be the one numbered `seen`; that adds 1 to `seen`.
+
+Each feature has a **recent list** for the layer: the last 15 different texts it used, newest first. It starts empty.
+
+First, `num(250)`: the number of columns. In a layer that grows, columns can come from **the same half of the layer above**. Its columns are numbered from 0 in the order they were sent. For each column:
+
+**1. The name.** In a layer that grows, read `u = num(276)`. If `u > 0`, the name is the name of a column above: its number is the last such number (-1 at the start) + 1 + `zigzag(u - 1)`. Otherwise, the name is one of the tile's texts: number `last + zig(251)`, where `last` is one more than the last such number, 0 at the start. It must be a text, not a number. A layer must not have two columns with one name.
+
+**2. Values that stay.** If the column came from above and any feature of this layer has a parent, read `sym(270)`:
+
+- 0: every feature with a parent has the parent's value in that column, or nothing if the parent has nothing.
+- 1: for each feature with a parent, `sym(271 + last answer)`: 1 if it has the parent's value. The last answer starts at 0.
+- 2: none.
+
+The other features are the column's **rows**. If there are no rows, the column is done.
+
+**3. Which rows have a value:** `sym(252)`:
+
+- 0: all.
+- 1: the same rows as in an earlier column of this layer. `num(253)` says how far back; 0 is the column just before this one.
+- 2: runs. `num(255)` rows without, then `num(254)` with, and so on in turn, until all rows are covered. They must fit exactly, and only the first run may be 0.
+
+**4. The style:** `sym(256)`, 0 to 9. It says how the values are sent. Only rows with a value take part.
+
+### Styles 0 to 6: texts
+
+Seven styles for columns that behave differently. They are read alike; only the contexts differ. The column keeps a list of the different texts it used so far, in order of first use. `k0` starts at 0. For each row, `k = sym(style * 20 + min(19, k0))`:
+
+| `k` | The value is |
+| --- | --- |
+| 0 | The tile's next new text, number `seen`. |
+| 1 | The same as in the row before that had one. |
+| 2 | First in the feature's recent list. |
+| 3 | The tile's text number `seen - 1 - num(200 + style)`. |
+| 4 to 233 | Number `k - 4` in the column's list, from 0. |
+| 238 | A text of the tile above, see below. |
+| 240 to 253 | Number `k - 239` in the feature's recent list, from 0. |
+
+Everything else is an error. Then the text moves to the front of the feature's recent list, and `k0` becomes `k`, or 3 if `k` is 238 or more.
+
+Two texts count as the same here when both are the same number of this tile's texts, or both the same number of the texts of the tile above. A writer must not send one text both ways in one layer.
+
+**Texts of the tile above.** Only in a layer that grows. Go through the same half of the tile above: layer by layer, column by column, feature by feature. Give each different value that is a text (not a number, `true` or `false`) a number from 0 when it first comes up. The number here is the last one used in this layer (-1 at the start) + 1 + `zig(277)`.
+
+### Styles 7 and 8: decimal numbers
+
+`d = sym(258)`, from 0 to 9. `k` starts at 0. For each row: `u = num(style * 20 + min(19, k))`, then `k = bits(u)`. Style 7: the value is `zigzag(u) / 10^d`. Style 8: add `zigzag(u)` to a sum that starts at 0; the value is `sum / 10^d`. The sum must stay between -2^53 and 2^53.
+
+### Style 9: numbers with every digit in use
+
+The 64 bits of the value are sent as the difference from a guess. `sym(259)` says which guess:
+
+- 0: the 64 bits of the value in the row before, 0 at the start.
+- 1: the length of the feature's shape. Read 24 plain bits: they are the top 24 bits of a 64-bit float, the **factor**, whose other bits are 0. The guess is the 64 bits of `length * factor`.
+
+For each row: `s = sym(180 + c)`, where `c` is 0 for the first guess, and for the second `min(9, floor(bits(floor(length)) / 2))`, plus 10 if the feature is cut. Let `n = floor((s + 1) / 2)`, at most 64. The difference is 0 if `n` is 0, else `2^(n-1)` plus `n - 1` plain bits. It is negative if `s` is odd. Add it to the guess, as 64-bit whole numbers. The result is the 64 bits of the value, which must be a normal finite number, not infinity or NaN.
+
+A feature's **length** is the sum of the lengths of all its moves, `sqrt(dx * dx + dy * dy)`, in order, over all parts, with the closing move of closed rings. If it is below 0.5 it is 0.5. A feature is **cut** when any of its points has `x < 0`, `y < 0`, `x >= extent` or `y >= extent`.
+
+## 9. Ids
+
+The other half has the same tiles in the same order as the drawing half, with the same layers and features. For each tile, from the other properties stream:
+
+1. `num(292)`: the number of texts it brings.
+2. For each layer: `sym(294)`: 1 if it has properties here.
+3. For each layer that has: its properties, as in [section 8](#8-properties).
+
+"The layer above" is now the other half of it. Parents are the ones found with the shapes.
+
+Then its ids, from the ids stream. For each layer: `sym(257)`. If it is 0, all ids are 0, which also means "no id". If it is 1:
+
+1. If any feature has a parent, `sym(273)`: 0 if every feature with a parent has the parent's id; 1 if some do, then for each feature with a parent `sym(274 + last answer)`, where 1 means it does and the last answer starts at 0; 2 if none do.
+2. For each other feature: `e = sym(240 + last e)`, where the last `e` starts at 0.
+   - 0 to 9: the id's last digit. Add `zig(230)` to a sum that starts at 0. The id is `sum * 10 + e`.
+   - 10: the id is 64 plain bits. The last `e` and the sum stay as they are.
+
+An id must be from 0 to 2^64 - 1.
+
+## 10. What a reader must check
+
+A reader must never crash, hang or read outside the file, whatever the bytes are. It must check every rule above that says *must*, and:
+
+- every length and offset, before using it, against what is really there;
+- every number that picks something (a layer name, a text, a column, a corner, a part, a table) against how many there are;
+- every symbol that is not a number against the values listed for it;
+- that the numbers of points, parts and triangles in a layer's head are exactly what its features add up to;
+- that all lanes agree on which places have a tile, and on what is below them;
+- the [limits](#11-limits), before setting memory aside;
+- at the end of a piece, that both streams of each lane are used up as described in [Streams](#5-streams), and all texts are used.
+
+There is no checksum. Most damage breaks one of these rules, but a changed letter in a name does not.
+
+When a check fails, the reader refuses the piece, or the page, or the file, and says so. It must not show a part of a broken piece. A reader may stop in the middle of a growth piece when it does not need the last zooms; then it cannot do the checks at the end.
+
+## 11. Limits
+
+| What | Most |
+| --- | --- |
+| Zoom | 24 |
+| Extent | 1 to 65,536 |
+| Coordinates | -2^24 to 2^24 |
+| Description | 1 MiB |
+| One page | 16 MiB |
+| One half of a piece | 64 MiB |
+| Text length of a lane | 64 MiB |
+| Features, parts, points, triangles, texts | 2^22 each for a tile's lane |
+| Layers in a tile, columns in a layer | 4,096 each |
+| Holes in a shape | 500 |
+
+With these limits, all sums on coordinates are exact in 64-bit floats. A reader may refuse files that need more memory than it has.
+
+## 12. What does not come back
+
+Everything in a tile comes back exactly as it was, except:
+
+- the order of layers, when there is more than one lane, and the order of a feature's properties;
+- whether a whole number was stored as an integer or as a float;
+- the difference between id 0 and no id.
+
+A writer must refuse, or change before writing, what the format cannot hold: numbers that are not finite, whole numbers that a 64-bit float cannot hold, and anything beyond the limits.
+
+## 13. Not in this draft
+
+- Labels prepared in advance.
+- One copy of pieces that are the same, such as empty ocean.
+- Changing a file in place.
+
+## Appendix A: contexts
+
+Every context, for checking a reader. `area` is 1 for type 3, else 0.
+
+### Shapes, 1,180 contexts
+
+| Context | Read as | What |
+| --- | --- | --- |
+| 0 + previous type | symbol | Type |
+| 4 + type | number | Parts |
+| 8 + type × 4 + length class | number | Points in a part |
+| 24 + previous role | symbol | Role |
+| 27 | symbol | Open ring |
+| 28 | symbol | How a shape is cut |
+| 29 | number | Stops until the next hole |
+| 30 | number | Which hole |
+| 31 | number | Where in the hole |
+| 32, 33 | symbol | Leave a triangle out (`how` 2), turn 1 and -1 |
+| 34 + min(3, run − 1) | symbol | Keep repeating |
+| 38 + asked | symbol | Start repeating |
+| 40, 41 | number | First point, start modes 2 and 3 |
+| 44 + mode × 44 + type × 11 + start class | zigzag | First point, x |
+| 132 + mode × 33 + t × 11 + start class | zigzag | First point, y |
+| 198 + type | zigzag | Second point, x |
+| 202 + area × 10 + min(9, bits) | zigzag | Second point, y |
+| 222 + area × 40 + min(9, bits) × 4 + slope | zigzag or 240 to 248 | Move, along the last one |
+| 302 + area × 80 + min(9, bits) × 8 + sign × 4 + slope | zigzag | Move, across |
+| 462 + … | number | Fold mark |
+| 784 + type × 2 + last part followed | symbol | Follow the tile above |
+| 797 + type | zigzag | Which part above |
+| 801 + area | number | First point above |
+| 803 + area | number | Points before it |
+| 805 + area, 807 for points | symbol | Nudge |
+| 808 + … | symbol | Step |
+| 988, 989 | number | More new points, more skipped points |
+| 990 + g × 16 + … | symbol | New point, along |
+| 1086 | number | New point, outside |
+| 1090 + g × 10 + min(9, bits) | zigzag | New point, across |
+| 1150 + area | zigzag | Point before the first shared one, x |
+| 1152 + area × 10 + min(9, bits) | zigzag | Point before the first shared one, y |
+
+### Properties and ids, 295 contexts
+
+| Context | Read as | What |
+| --- | --- | --- |
+| style × 20 + min(19, last) | symbol or number | Values |
+| 200 + style | number | A text used before |
+| 230 | zigzag | Id without its last digit |
+| 240 + last digit | symbol | Last digit of an id |
+| 250 | number | Columns |
+| 251 | zigzag | Column name |
+| 252 | symbol | Which rows have a value |
+| 253 | number | Same rows as which column |
+| 254, 255 | number | Rows with, rows without |
+| 256 | symbol | Style |
+| 257 | symbol | Any ids |
+| 258 | symbol | Decimal digits |
+| 259 | symbol | Which guess |
+| 270; 271 + last answer | symbol | Values that stay |
+| 273; 274 + last answer | symbol | Ids that stay |
+| 276 | number | Column above |
+| 277 | zigzag | Text of the tile above |
+| 280 | number | Places below |
+| 281 | symbol | Tile or not |
+| 282 | number | Layers |
+| 283 | number | Layer name |
+| 284 | number | Flags |
+| 285, 286, 287, 288 | number | Features, points, parts, triangles |
+| 289 | zigzag | Lowest x and y |
+| 290 | number | Texts, drawing half |
+| 292 | number | Texts, other half |
+| 294 | symbol | Properties in the other half |
+
+## Appendix B: the library file
+
+[library.bin](library.bin) holds the tables, one after another, with nothing around them:
+
+1. `RHLB`, then `u8` format number, 1.
+2. Shapes: `u8` number of tables. Each table: 256 varints, the odds of symbols 0 to 255. They add up to 2,048.
+3. Shapes: `u8` number of map types. Each map type: 1,180 `u8`, the table for each context.
+4. Properties and ids: tables as in 2.
+5. Properties, drawing half: `u8` number of map types. Each: 295 `u8`.
+6. Properties and ids, other half: the same as in 5.
+
+The tables were learned by counting symbols in [open map data](CREDITS.md). They hold no map data themselves. A reader may ship them packed in any way it likes.
+
+## Appendix C: a small file, byte by byte
+
+[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 222 bytes. Bytes are written in hexadecimal.
+
+| At | Bytes | What |
+| --- | --- | --- |
+| 0 | `52 48 4d 42` | `RHMB` |
+| 4 | `01` | Format number 1 |
+| 5 | `62 00 00 00` | The description has 98 bytes |
+| 9 | `08 00 00 00` | The root page has 8 bytes |
+| 13 | 8 × `00` | There are no other pages |
+| 21 | `00 00 00 00 00 00 51 40` | All drawing halves together: 68 bytes, as `f64` |
+| 29 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[68],"g":[0]}}` |
+| **127** | | **The root page** |
+| 127 | `00 00` | Both kinds of halves start at 0 |
+| 129 | `01 00 00` | One top place: x 0, y 0 |
+| 132 | `44 13` | Its landing piece: 68 and 19 bytes. No piece begins further in, so nothing follows about places below |
+| 134 | `00` | Pages below would start at 0; there are none |
+| **135** | | **The drawing half** |
+| 135 | `1b 1a` | Texts: 27 bytes, packed into 26 |
+| 137 | `02 00 08 03 00` | Shapes stream: 2 words, no rare bytes, 8 bytes long, map type 3, no changes |
+| 142 | `02 00 0b 07 00` | Properties stream: 2 words, no rare bytes, 11 bytes long, map type 7, no changes |
+| 147 | `01` | One layer name: |
+| 148 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
+| 155 | `80 20` | Extent 4,096 |
+| 157 | `02` | Version 2 |
+| 158 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
+| 184 | `03 63 80 00 41 18 8d 15` | Shapes stream |
+| 192 | `2a 60 80 22 69 18 51 95 d0 a0 01` | Properties stream |
+| **203** | | **The other half** |
+| 203 | `00` | No texts |
+| 204 | `00 00 04 06 00` | Other properties stream: 0 words, no rare bytes, 4 bytes long, map type 6, no changes |
+| 209 | `00 00 04 04 00` | Ids stream: 0 words, no rare bytes, 4 bytes long, map type 4, no changes |
+| 214 | `20 80 00 00` | Other properties stream |
+| 218 | `42 4d 80 00` | Ids stream |
+
+The properties stream says: (it is read first, up to the end of the layer heads)
+
+| Context | Symbol | Plain bits | |
+| --- | --- | --- | --- |
+| 281 | 1 |  | There is a tile here |
+| 282 | 1 |  | One layer |
+| 290 | 4 |  | It brings 4 texts |
+| 283 | 0 |  | Layer name 0, `trails` |
+| 284 | 33 |  | Flags: properties (1), start mode 2 (32) |
+| 285 | 1 |  | One feature |
+| 286 | 3 |  | 3 points |
+| 287 | 1 |  | One part |
+| 288 | 0 |  | No triangles |
+| 289 | 143 | 8 bits: 208 | Lowest x: zigzag, 1000 |
+| 289 | 147 | 9 bits: 416 | Lowest y: 2000 |
+| 250 | 2 |  | Two columns |
+| 251 | 0 |  | The first is named by text 0, `name` |
+| 252 | 0 |  | All rows have a value |
+| 256 | 0 |  | Style 0 |
+| 0 | 0 |  | The next new text: `Blue Lake` |
+| 251 | 2 |  | The second is named by text 2, `km`: one more than the last name, plus 1 |
+| 252 | 0 |  | All rows have a value |
+| 256 | 0 |  | Style 0 |
+| 0 | 0 |  | The next new text: 2.5 |
+
+The shapes stream says:
+
+| Context | Symbol | Plain bits | |
+| --- | --- | --- | --- |
+| 0 | 2 |  | A line |
+| 6 | 1 |  | One part |
+| 16 | 3 |  | 3 points |
+| 40 | 0 |  | First point: x = 1000 + 0 |
+| 41 | 0 |  | y = 2000 + 0 |
+| 200 | 80 |  | Second point: dx = 40 |
+| 208 | 20 |  | dy = 10 |
+| 248 | 100 |  | Third point, along the last move: 50 |
+| 352 | 9 |  | Across it: -5. So the move is (50, -5) |
+
+The other properties stream says:
+
+| Context | Symbol | Plain bits | |
+| --- | --- | --- | --- |
+| 292 | 0 |  | It brings no texts |
+| 294 | 0 |  | The layer has no properties here |
+
+The ids stream says:
+
+| Context | Symbol | Plain bits | |
+| --- | --- | --- | --- |
+| 257 | 1 |  | There are ids |
+| 240 | 5 |  | Last digit 5 |
+| 230 | 4 |  | The rest: 0 + 2. The id is 25 |

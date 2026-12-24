@@ -1,11 +1,14 @@
 # Rhumb Tile
 
-A vector tile format, with a reader and writer in [Blood](https://blood-lang.org/). There is no format yet. Do not start on the format or any code until the maintainer says so.
+A vector map format, now at draft 0.1: the spec, sample files, and a small Python reader that checks them. A reader and writer in [Blood](https://blood-lang.org/) come next. Do not start on them until the maintainer says so.
 
 ## Route
 
 Read only what the task needs.
 
+- **The format:** [SPEC.md](SPEC.md). [README.md](README.md) explains it with pictures.
+- **Samples:** [samples/README.md](samples/README.md) says what each file tests.
+- **The Python reader:** `python3 reader/check.py` compares every sample with its right answers. It follows the spec and is not meant to be fast. It uses only Python's own library.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.
@@ -39,10 +42,11 @@ Read only what the task needs.
 ## Rules
 
 - **The spec leads.** A change to the bytes changes the spec, the sample files, and the format version in the same pull request.
+- **Leave the made files alone.** `library.bin` and the samples come from a writer that is not in this repository yet. Until it is, do not edit them or change the bytes of the format. Fixes to wording, the Python reader, and the checks are fine.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.
 - Measure before optimizing, and keep only changes that measure faster.
-- Read other formats' public specs freely, but do not copy or translate their code. If our work closely follows someone else's, credit it in `THIRD-PARTY-NOTICES.md` in the same pull request.
+- Read other formats' public specs freely, but do not copy or translate their code. If our work closely follows someone else's, credit it in [CREDITS.md](CREDITS.md) in the same pull request. Data in the samples is credited there too.
 - Keep one way to do each thing. When you replace something, delete the old version in the same pull request.
 - Keep changes small, and keep `main` working.
 - Ask before adding dependencies, vendored code, or test data.
@@ -55,7 +59,7 @@ Read only what the task needs.
 
 ## Before you finish
 
-1. Run `scripts/check.sh`: the guardrails, then `blood check`, `blood lint`, and `blood test` once there is Blood code.
+1. Run `scripts/check.sh`: the guardrails, then the samples, then `blood check`, `blood lint`, and `blood test` once there is Blood code.
 2. If you changed the guardrails, also run `scripts/guardrails_test.sh`.
 
 In a new clone, run `git config core.hooksPath .githooks` once so the guardrails run before every push.

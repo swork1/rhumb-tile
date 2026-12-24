@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 252" width="720" height="252" role="img" aria-label="Two ways to the same map. With just the file online, a viewer gets the start of the file, then the lists, then the map: nothing to run, but slower. With a map server it gets the start, then the map: a program to run, but faster." font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+<rect width="720" height="252" rx="14" fill="#f6f8f9"/>
+<text x="28" y="56" font-size="20" font-weight="600" fill="#10293d">Just the file</text><text x="28" y="79" font-size="16" fill="#52636f">Nothing to run</text><text x="28" y="101" font-size="16" fill="#52636f">3 steps, slower</text>
+<rect x="220.75" y="26.75" width="134.5" height="86.5" rx="10" fill="#fff" stroke="#cdd2cc" stroke-width="1.5"/><text x="288" y="67" font-size="20" font-weight="600" fill="#10293d" text-anchor="middle">Start</text><text x="288" y="90" font-size="15" fill="#52636f" text-anchor="middle">about the map</text>
+<path d="M363 70H381M374 63L381 70L374 77" fill="none" stroke="#52636f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="388.75" y="26.75" width="134.5" height="86.5" rx="10" fill="#fff" stroke="#cdd2cc" stroke-width="1.5"/><text x="456" y="67" font-size="20" font-weight="600" fill="#10293d" text-anchor="middle">Lists</text><text x="456" y="90" font-size="15" fill="#52636f" text-anchor="middle">where tiles are</text>
+<path d="M531 70H549M542 63L549 70L542 77" fill="none" stroke="#52636f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<clipPath id="s1"><rect x="556" y="26" width="136" height="88" rx="10"/></clipPath><g clip-path="url(#s1)"><g transform="translate(556 26)"><rect width="136" height="88" fill="#edefe6"/><g transform="scale(1.0000)">
+<path d="M84 -6 142 -6 142 34 96 28Z" fill="#c9e2bd"/><circle cx="104" cy="10" r="5" fill="#9cc98c"/><circle cx="122" cy="17" r="5" fill="#9cc98c"/>
+<path d="M-6 58 18 62 40 78 48 94 -6 94Z" fill="#a6cfe8"/>
+<path d="M22 -6 38 94M108 34 118 94M-6 24 78 8" fill="none" stroke="#cdd2cc" stroke-width="7"/><path d="M22 -6 38 94M108 34 118 94M-6 24 78 8" fill="none" stroke="#fff" stroke-width="5"/>
+<path d="M66 -6 84 94M-6 56 142 28" fill="none" stroke="#d9c48a" stroke-width="10.5"/><path d="M66 -6 84 94M-6 56 142 28" fill="none" stroke="#fff3cf" stroke-width="8"/>
+<path d="M42 16 56 13 59 27 45 30ZM45 60 60 57 63 72 48 75ZM92 52 102 50 105 64 95 66ZM122 46 134 44 137 60 125 62Z" fill="#d8cfc4"/></g></g></g><rect x="556.75" y="26.75" width="134.5" height="86.5" rx="10" fill="none" stroke="#e2621b" stroke-width="2.5"/>
+<text x="28" y="168" font-size="20" font-weight="600" fill="#10293d">With a map server</text><text x="28" y="191" font-size="16" fill="#52636f">A program to run</text><text x="28" y="213" font-size="16" fill="#e2621b" font-weight="600">2 steps, faster</text>
+<rect x="220.75" y="138.75" width="134.5" height="86.5" rx="10" fill="#fff" stroke="#cdd2cc" stroke-width="1.5"/><text x="288" y="179" font-size="20" font-weight="600" fill="#10293d" text-anchor="middle">Start</text><text x="288" y="202" font-size="15" fill="#52636f" text-anchor="middle">about the map</text>
+<path d="M363 182H381M374 175L381 182L374 189" fill="none" stroke="#52636f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<clipPath id="s2"><rect x="388" y="138" width="136" height="88" rx="10"/></clipPath><g clip-path="url(#s2)"><g transform="translate(388 138)"><rect width="136" height="88" fill="#edefe6"/><g transform="scale(1.0000)">
+<path d="M84 -6 142 -6 142 34 96 28Z" fill="#c9e2bd"/><circle cx="104" cy="10" r="5" fill="#9cc98c"/><circle cx="122" cy="17" r="5" fill="#9cc98c"/>
+<path d="M-6 58 18 62 40 78 48 94 -6 94Z" fill="#a6cfe8"/>
+<path d="M22 -6 38 94M108 34 118 94M-6 24 78 8" fill="none" stroke="#cdd2cc" stroke-width="7"/><path d="M22 -6 38 94M108 34 118 94M-6 24 78 8" fill="none" stroke="#fff" stroke-width="5"/>
+<path d="M66 -6 84 94M-6 56 142 28" fill="none" stroke="#d9c48a" stroke-width="10.5"/><path d="M66 -6 84 94M-6 56 142 28" fill="none" stroke="#fff3cf" stroke-width="8"/>
+<path d="M42 16 56 13 59 27 45 30ZM45 60 60 57 63 72 48 75ZM92 52 102 50 105 64 95 66ZM122 46 134 44 137 60 125 62Z" fill="#d8cfc4"/></g></g></g><rect x="388.75" y="138.75" width="134.5" height="86.5" rx="10" fill="none" stroke="#e2621b" stroke-width="2.5"/>
+</svg>

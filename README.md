@@ -26,6 +26,18 @@ When you zoom in from main roads to side streets, the main roads are already on 
 
 A graphics card fills areas with triangles, so a viewer that uses one first has to cut up every lake, park and building. Here the file says where to cut. Roads and points don't need it. The plain outlines are in the file too, for viewers that draw without a graphics card.
 
+### It works with or without a server
+
+![Two ways to the same map. With just the file online, a viewer gets the start of the file, then the lists, then the map: nothing to run, but slower. With a map server it gets the start, then the map: a program to run, but faster.](pictures/server.svg)
+
+Put the map file online, like a photo, and your website or app can draw the map straight from it. Add a map server and the map shows up faster.
+
+### Every map gets its own short codes
+
+![The same three things in two maps, with their codes. In a city, houses are most common and get the code 0. In lake country, lakes get the code 0. Everything else gets a longer code, 10 or 11.](pictures/codes.svg)
+
+Computers store everything as 0s and 1s. What a map has most of gets the shortest code, so the file stays small. In a city that is houses. In lake country it is lakes. The tool that makes the map works this out by itself, for every map.
+
 ### Nothing is rounded
 
 Points, names and numbers come back exactly as they went in. The spec lists [the few things that don't](SPEC.md#12-what-does-not-come-back), such as the order of a feature's properties.

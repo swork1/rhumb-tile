@@ -60,6 +60,32 @@ pub fn Symbols.num(mut s: Symbols, context: u64, value: u64) fails { Unfit } {
 /// Adds a number that can be below 0.
 pub fn Symbols.zig(mut s: Symbols, context: u64, value: i64) fails { Unfit } { s.num(context, folded(value))? }
 
+/// Every symbol as `context << 8 | symbol`, going up.
+pub fn Symbols.sorted(s: Symbols) -> Vec<u32> {
+    let all: Vec<u32> = Vec.with_capacity(s.symbols.len())
+    for i in 0..s.symbols.len() { all.push(s.contexts[i].to_u32() << 8 | s.symbols[i].to_u32()) }
+    all.sort()
+    all
+}
+
+/// About how many bits this takes once it is packed, as if the odds were found out on the way. Used to
+/// choose between ways to store the same thing.
+pub fn Symbols.rough_bits(s: Symbols) -> f64 {
+    let bits = (8 * s.plain.len()).to_f64()
+    let alike: u64 = 0
+    let context: u64 = 0
+    let last: u32 = 0
+    for each in s.sorted() {
+        if each != last { alike = 0 }
+        if each >> 8 != last >> 8 { context = 0 }
+        last = each
+        bits += (context.to_f64() + 10.0).log2() - (alike.to_f64() + 0.3).log2()
+        alike += 1
+        context += 1
+    }
+    bits
+}
+
 /// 0, 1, 2, 3, 4, ... for 0, -1, 1, -2, 2, ...
 pub fn folded(value: i64) -> u64 {
     if value < 0 { (- (value + 1)).to_u64() * 2 + 1 } else { value.to_u64() * 2 }

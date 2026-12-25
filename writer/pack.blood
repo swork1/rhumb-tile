@@ -47,9 +47,7 @@ pub fn Learned.pack_stream(learned: Learned, s: Symbols, kind: Kind) -> Packed {
 
 /// The contexts where another table saves more than naming it costs, going up.
 priv fn changes_for(s: Symbols, odds: Odds, uses: Vec<u8>) -> Vec<Change> {
-    let all: Vec<u32> = Vec.with_capacity(s.symbols.len())
-    for i in 0..s.symbols.len() { all.push(s.contexts[i].to_u32() << 8 | s.symbols[i].to_u32()) }
-    all.sort()
+    let all = s.sorted()
     let changes: Vec<Change> = []
     let tables = odds.tables()
     let start: u64 = 0

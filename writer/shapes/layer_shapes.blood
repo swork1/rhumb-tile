@@ -1,0 +1,134 @@
+/// Writes the shapes of one layer (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// Coordinates never go beyond this, and without the *wide* flag not beyond the second one.
+const FAR: i64 = 1 << 24
+const NEAR: i64 = 32767
+/// Repeating points takes a reader a little more work, so it must save at least this share.
+const REPEATS_PAY: f64 = 1.015
+
+pub struct WrittenShapes {
+    /// What the tile says about the layer. Its name, version and properties are still to be filled in.
+    pub head: rhumb_tile.Head,
+    pub symbols: Symbols,
+}
+
+pub struct ShapeWriter {
+    head: rhumb_tile.Head,
+    out: Symbols,
+    kind: u64,
+    length_class: u64,
+    start_class: u64,
+    path: u64,
+    /// What the first point of the next part is told from.
+    at: rhumb_tile.Point,
+    sent: Map<u64, rhumb_tile.Sent>,
+}
+
+/// Packs the shapes in the way that takes the least room. The roles, triangles and parents in `shapes` are
+/// not used: the first two are worked out here.
+pub fn write_shapes(shapes: rhumb_tile.Shapes, extent: i64) -> WrittenShapes fails { Unfit } {
+    let head = head_of(shapes, extent)?
+    let roles = roles_of(shapes)
+    let plain = write_with(shapes, roles, head)?
+    if !shapes.features.any({ f => f.kind > rhumb_tile.POINT }) { return plain }
+    head.repeats = true
+    let repeats = write_with(shapes, roles, head)?
+    if repeats.symbols.rough_bits() * REPEATS_PAY < plain.symbols.rough_bits() { repeats } else { plain }
+}
+
+priv fn head_of(shapes: rhumb_tile.Shapes, extent: i64) -> rhumb_tile.Head fails { Unfit } {
+    check_lists(shapes)?
+    let lowest = rhumb_tile.Point { x: std.i64.MAX, y: std.i64.MAX }
+    let open_rings = false
+    for feature in shapes.features {
+        for i in feature.parts.start..feature.parts.end {
+            let part = shapes.parts[i]
+            fits(feature.kind == rhumb_tile.AREA || !part.closed, "only the rings of areas can be closed")?
+            if feature.kind == rhumb_tile.AREA && !part.closed { open_rings = true }
+            if part.points.len() == 0 { continue }
+            let start = shapes.points[part.points.start]
+            lowest = rhumb_tile.Point { x: std.num.min(lowest.x, start.x), y: std.num.min(lowest.y, start.y) }
+        }
+    }
+    let farthest: i64 = 0
+    for p in shapes.points {
+        fits(-FAR <= p.x && p.x <= FAR && -FAR <= p.y && p.y <= FAR, "a point is too far away")?
+        farthest = std.num.max(farthest, std.num.max(p.x.abs(), p.y.abs()))
+    }
+    if lowest.x == std.i64.MAX { lowest = rhumb_tile.Point { x: 0, y: 0 } }
+    rhumb_tile.Head {
+        name: 0, extent, version: 0, has_properties: false, open_rings, wide: farthest > NEAR, repeats: false,
+        grows: false, start_mode: best_start_mode(shapes, lowest)?, features: shapes.features.len(),
+        points: shapes.points.len(), parts: shapes.parts.len(), triangles: 0, lowest,
+    }
+}
+
+/// The parts of all features must be all parts, in order; the same for points.
+priv fn check_lists(shapes: rhumb_tile.Shapes) fails { Unfit } {
+    let part: u64 = 0
+    for feature in shapes.features {
+        fits(feature.kind <= rhumb_tile.AREA, "no such type of feature")?
+        fits(feature.parts.start == part && feature.parts.end >= part, "the parts are not in order")?
+        part = feature.parts.end
+    }
+    fits(part == shapes.parts.len(), "the parts are not in order")?
+    let point: u64 = 0
+    for each in shapes.parts {
+        fits(each.points.start == point && each.points.end >= point, "the points are not in order")?
+        point = each.points.end
+    }
+    fits(point == shapes.points.len(), "the points are not in order")?
+}
+
+priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, head: rhumb_tile.Head) -> WrittenShapes fails { Unfit } {
+    let origin = rhumb_tile.Point { x: 0, y: 0 }
+    let w = ShapeWriter {
+        head, out: Symbols.new(), kind: 0, length_class: 0, start_class: 9, path: 0, at: origin, sent: Map.new(),
+    }
+    for feature in shapes.features { w.feature(shapes, roles, feature)? }
+    WrittenShapes { head: w.head, symbols: w.out }
+}
+
+priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) fails { Unfit } {
+    w.out.sym(w.kind, feature.kind)
+    w.kind = feature.kind
+    w.out.num(4 + w.kind, feature.parts.len())?
+    if w.kind == rhumb_tile.AREA { w.roles(shapes, roles, feature) }
+    for i in feature.parts.start..feature.parts.end {
+        let length = shapes.parts[i].points.len()
+        w.out.num(8 + w.kind * 4 + w.length_class, length)?
+        w.length_class = std.num.min(3, rhumb_tile.bits(length) / 2)
+    }
+    for i in feature.parts.start..feature.parts.end { w.part(shapes, i)? }
+    // Areas are not cut into triangles yet, so every shape says that it has none.
+    if w.kind == rhumb_tile.AREA {
+        for i in feature.parts.start..feature.parts.end {
+            if roles[i] == .Outline { w.out.sym(28, 1) }
+        }
+    }
+}
+
+priv fn ShapeWriter.roles(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) {
+    let last: u64 = 0
+    for i in feature.parts.start..feature.parts.end {
+        let role: u64 = match roles[i] {
+            .Outline => 0
+            .Hole => 1
+            .LeftOut => 2
+        }
+        w.out.sym(24 + last, role)
+        last = role
+        if w.head.open_rings { w.out.sym(27, if shapes.parts[i].closed { 0 } else { 1 }) }
+    }
+}
+
+priv fn ShapeWriter.part(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, number: u64) fails { Unfit } {
+    let points = shapes.points_of(shapes.parts[number])
+    if points.len() == 0 { return }
+    w.own_points(shapes, points)?
+    if w.head.repeats && w.kind > rhumb_tile.POINT {
+        for i in 0..points.len() { w.sent.insert(points[i].key(), rhumb_tile.Sent { part: number, index: i + 1 }) }
+    }
+    w.at = if w.head.start_mode == 1 { points[0] } else { points[points.len() - 1] }
+}

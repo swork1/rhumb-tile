@@ -32,11 +32,7 @@ pub fn Map.tile(mut map: Map, place: Place, way: Way) -> Option<u64> fails { Bad
     if !place.is_real() || place.z < map.file.about.min || place.z > map.file.about.max { return .None }
     let piece = home(map.file.about, place, way)
     let .Some(number) = map.piece(piece, way)? else { return .None }
-    let have: u64 = 0
-    for lane in map.pieces[number] { if lane.tile(place) is .Some(_) { have += 1 } }
-    if have == 0 { return .None }
-    need(have == map.pieces[number].len(), "a lane lacks this tile")?
-    .Some(number)
+    if map.pieces[number][0].tile(place) is .Some(_) { .Some(number) } else { .None }
 }
 
 /// The lanes of a piece that was read. A tile is its layers in each lane, one lane after another.
@@ -53,10 +49,6 @@ pub fn Map.places(mut map: Map, way: Way) -> Vec<Place> fails { Bad } {
         let piece = home(map.file.about, place, way)
         let number = map.piece(piece, way)? ?? fail Bad { why: "a place is missing" }
         let first = map.pieces[number][0].spot(place) ?? fail Bad { why: "a place is missing" }
-        for lane in map.pieces[number] {
-            let spot = lane.spot(place) ?? fail Bad { why: "a place is missing" }
-            need(spot.some == first.some, "lanes do not agree on the places below")?
-        }
         for q in 0..4 { if first.some >> q & 1 == 1 { places.push(place.below(q)) } }
     }
     places
@@ -108,7 +100,27 @@ priv fn read_piece(
         if above is .Some(number) { over = pieces[number][i].tile(piece.place.above(1)) }
         lanes.push(read_lane(file, mut words, piece, parts.lanes[i], over)?)
     }
+    check_lanes(lanes)?
     ReadPiece { tile_ids: parts.tile_ids, lanes }
+}
+
+/// All lanes must have the same places and tiles, and no layer may be in two of them.
+priv fn check_lanes(lanes: Vec<Lane>) fails { Bad } {
+    let first = lanes.get_view(0) ?? fail Bad { why: "no lanes" }
+    for n in 1..lanes.len() {
+        need(lanes[n].spots.len() == first.spots.len(), "lanes do not agree on the places below")?
+        for i in 0..first.spots.len() {
+            let (a, b) = (first.spots[i], lanes[n].spots[i])
+            need(a.some == b.some && a.place == b.place, "lanes do not agree on the places below")?
+            need(a.tile == b.tile, "a lane lacks a tile")?
+        }
+    }
+    for t in 0..first.tiles.len() {
+        let names: Vec<u64> = []
+        for lane in lanes { for layer in lane.tiles[t].layers { names.push(layer.name) } }
+        names.sort()
+        for i in 1..names.len() { need(names[i - 1] != names[i], "a layer is in two lanes")? }
+    }
 }
 
 /// Gives the tiles at the last zoom of a piece their ids.

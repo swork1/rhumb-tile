@@ -31,7 +31,7 @@ The MVT answers have no `fill`. There the triangles must add up to the size of t
 
 ## Making them again
 
-The right answers come first: the writer makes every map from them, and the broken files from `tiny`, `pair`, and one more small tile with areas. The checks fail when a file here is not exactly what the writer makes. After a change to the writer, run `scripts/check.sh` once to build the program, then:
+The right answers come first: the writer makes every map from them, and the broken files from `tiny`, `pair`, and two more small maps, one with areas and one with two lanes. The checks fail when a file here is not exactly what the writer makes. After a change to the writer, run `scripts/check.sh` once to build the program, then:
 
 ```
 .cache/bin/check-samples --make samples

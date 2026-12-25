@@ -90,8 +90,9 @@ pub fn MapFile.find(mut file: MapFile, piece: Piece) -> Option<Where> fails { Ba
         let place = piece.place.above(piece.place.z - split)
         let .Some(page) = file.pages.get_cloned(place.key()) else { return .None }
         if page is .Some(range) {
-            file.pages.insert(place.key(), .None)
+            // Only after it was read: a broken page must not look like an empty one the next time.
             file.read_page(range, split, .Some(place))?
+            file.pages.insert(place.key(), .None)
         }
     }
     file.pieces.get_cloned(piece.key())

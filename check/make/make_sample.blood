@@ -2,7 +2,11 @@
 namespace check_samples
 
 pub fn make_sample(sample: str, right: RightTiles) -> Vec<u8> fails { BadAnswer, rhumb_tile_writer.Unfit } {
-    let settings = settings_of(sample, right)?
+    make_map(settings_of(sample, right)?, sample, right)?
+}
+
+/// `sample` decides where the properties go.
+pub fn make_map(settings: rhumb_tile_writer.Settings, sample: str, right: RightTiles) -> Vec<u8> fails { BadAnswer, rhumb_tile_writer.Unfit } {
     let words = rhumb_tile.Words.new()
     let tiles: Vec<rhumb_tile.Tile> = []
     for i in 0..right.names.len() {

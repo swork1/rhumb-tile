@@ -67,8 +67,6 @@ priv fn check_layer(layer: rhumb_tile.Layer, words: rhumb_tile.Words, languages:
     fits(layer.extent >= 1 && layer.extent <= 65536, "the extent of a layer is not from 1 to 65,536")?
     fits(layer.version < 1 << 53, "the version of a layer is too large")?
     fits(layer.ids.len() == features, "a layer does not have one id for each feature")?
-    let most = rhumb_tile.MOST
-    fits(features <= most && layer.shapes.parts.len() <= most && layer.shapes.points.len() <= most, "a layer is too large")?
     let sources: Vec<rhumb_tile.Source> = []
     let names: Vec<u64> = []
     for columns in layer.columns {

@@ -1,0 +1,112 @@
+/// Files whose lanes do not agree, or whose pages are wrong, from a small map with two lanes.
+namespace check_samples
+
+/// Two layers with one point each, in every tile. Place 1-0-0 has a tile below it, 1-1-0 has none, and 1-0-1
+/// only has a tile below it.
+const PLACES: [str; 5] = ["0-0-0", "1-0-0", "1-1-0", "2-0-0", "2-0-2"]
+const LAYERS: str = """
+    [{"name": "a", "extent": 4096, "version": 2, "features": [{"type": 1, "id": "0", "parts": [[[5, 5]]], "closed": [false], "properties": {}}]},
+     {"name": "b", "extent": 4096, "version": 2, "features": [{"type": 1, "id": "0", "parts": [[[9, 9]]], "closed": [false], "properties": {}}]}]
+    """
+
+/// The map with every zoom whole. With `split`, zooms 1 and 2 have pages of their own.
+priv fn two_lanes(split: bool) -> Vec<u8> fails { BadAnswer, rhumb_tile_writer.Unfit } {
+    let json: str = "{"
+    for i in 0..PLACES.len() { json.push("${if i > 0 { "," } else { "" }}\"${PLACES[i]}\": $LAYERS") }
+    json.push("}")
+    let settings = rhumb_tile_writer.Settings.whole(0, 2)
+    settings.lanes = 2
+    settings.lane_of = [rhumb_tile_writer.LayerLane { layer: "b", lane: 1 }]
+    settings.splits = .Some(if split { [1] } else { [] })
+    make_map(settings, "tiny", read_json(std.bytes.of_str(json))?)?
+}
+
+/// Half a piece in two lanes. `front` is how many bytes come before the length of the first lane.
+priv struct HalfLanes {
+    front: Vec<u8>,
+    lanes: Vec<Vec<u8>>,
+}
+
+priv fn HalfLanes.of(half: Vec<u8>, front: u64) -> HalfLanes fails { rhumb_tile.Bad } {
+    let b = rhumb_tile.Bytes.new(half)
+    let start = b.take(front)?.to_vec()
+    let length = b.varint()?
+    HalfLanes { front: start, lanes: [b.take(length)?.to_vec(), b.take(b.left())?.to_vec()] }
+}
+
+/// A half with these two lanes.
+priv fn half_of(move front: Vec<u8>, move first: Vec<u8>, move second: Vec<u8>) -> Vec<u8> { joined([front, varints([first.len()]), first, second]) }
+
+/// The map without split pages, piece by piece, in the order of its page.
+priv struct LanePieces {
+    file: FileParts,
+    pieces: Vec<PieceBytes>,
+}
+
+priv fn LanePieces.of(bytes: Vec<u8>) -> LanePieces fails { rhumb_tile.Bad } {
+    let file = rhumb_tile.MapFile.open(bytes)?
+    let found = LanePieces { file: FileParts.of(bytes), pieces: [] }
+    let places: Vec<(u64, u64, u64)> = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1), (2, 0, 2)]
+    for (z, x, y) in places {
+        let at = file.find(rhumb_tile.Piece { place: rhumb_tile.Place { z, x, y }, grows: false })? ?? fail rhumb_tile.Bad { why: "no such piece" }
+        found.pieces.push(PieceBytes { drawing: file.part(at.drawing).to_vec(), other: file.part(at.other).to_vec(), speech: [] })
+    }
+    rhumb_tile.need(found.bytes() == bytes, "taking the lanes apart changes them")?
+    found
+}
+
+priv fn LanePieces.bytes(p: LanePieces) -> Vec<u8> {
+    // After each piece: which places below it have something.
+    let below: Vec<Option<u64>> = [.Some(7), .Some(1), .None, .Some(0), .Some(1), .None]
+    let page: Vec<u64> = [0, 0, 1, 0, 0]
+    let (drawing, other): (Vec<u8>, Vec<u8>) = ([], [])
+    for i in 0..p.pieces.len() {
+        page.push(p.pieces[i].drawing.len())
+        page.push(p.pieces[i].other.len())
+        if below[i] is .Some(some) { page.push(some) }
+        drawing.push_bytes(p.pieces[i].drawing)
+        other.push_bytes(p.pieces[i].other)
+    }
+    page.push(0)
+    let file = p.file.clone()
+    file.change(ROOT, varints(page))
+    file.change(DRAWING, drawing)
+    file.change(OTHER, other)
+    file.bytes()
+}
+
+/// The file, but the second lane of place 1-0-0 is lane `lane` of piece `from`.
+priv fn LanePieces.mixed(p: LanePieces, from: u64, lane: u64) -> Vec<u8> fails { rhumb_tile.Bad } {
+    let (mine, others) = (HalfLanes.of(p.pieces[1].drawing, 0)?, HalfLanes.of(p.pieces[from].drawing, 0)?)
+    let drawing = half_of([], mine.lanes[0].clone(), others.lanes[lane].clone())
+    let (my_other, their_other) = (HalfLanes.of(p.pieces[1].other, 4)?, HalfLanes.of(p.pieces[from].other, 4)?)
+    let other = half_of(sum_of(drawing), my_other.lanes[0].clone(), their_other.lanes[lane].clone())
+    let changed = LanePieces { file: p.file.clone(), pieces: p.pieces.clone() }
+    changed.pieces[1] = PieceBytes { drawing, other, speech: [] }
+    changed.bytes()
+}
+
+pub fn BrokenFiles.add_lanes(mut files: BrokenFiles) fails { rhumb_tile.Bad, BadAnswer, rhumb_tile_writer.Unfit } {
+    let good = LanePieces.of(two_lanes(false)?)?
+    files.add("lanes-do-not-agree-on-what-is-below", good.mixed(3, 1)?)
+    files.add("lane-without-the-tile", good.mixed(4, 1)?)
+    files.add("layer-in-two-lanes", good.mixed(1, 0)?)
+    let split = FileParts.of(two_lanes(true)?)
+    let pages = split.parts[PAGES].clone()
+    let root = split.parts[ROOT].clone()
+    // The page of 1-0-1 comes last.
+    files.add("page-below-goes-on", {
+        let longer = split.clone()
+        longer.change(PAGES, joined([pages, [0]]))
+        longer.change(ROOT, one_longer(root))
+        longer.bytes()
+    })
+    files.add("page-below-past-the-end", split.with(ROOT, one_longer(root)))
+}
+
+/// A root page that says that its last page is one byte longer.
+priv fn one_longer(root: Vec<u8>) -> Vec<u8> {
+    let out = root.clone()
+    out[out.len() - 1] += 1
+    out
+}

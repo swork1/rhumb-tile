@@ -167,7 +167,7 @@ Names in many languages take a lot of room, and a viewer shows one or two of the
 
 The map's maker decides which properties go to which language. A layer must not have the same property in two parts of a piece, halves included. A piece has no part for a language that none of its tiles use. The other half says which language parts there are.
 
-Each half has **lanes**. A layer is in the same lane in the whole map. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
+Each half has **lanes**. A layer is in the same lane in the whole map, and a tile must not have two layers with one name. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
 
 From here on, everything is about one lane. "The tile above" means the same lane of the tile above.
 
@@ -266,7 +266,7 @@ The drawing half says which places are in the piece. Read them zoom by zoom, sta
 
 | Read | What |
 | --- | --- |
-| `num(283)` | Which of the lane's layer names, from 0. A tile must not have two layers with one name. |
+| `num(283)` | Which of the lane's layer names, from 0. |
 | `num(284)` | Flags, see below. |
 | `num(285)` | Number of features. |
 | `num(286)` | Number of points in all parts together. |
@@ -540,7 +540,8 @@ When a check fails, the reader refuses the piece, or the page, or the file, and 
 | One half of a piece, one language part | 64 MiB |
 | Languages | 256 |
 | Text length of a lane | 64 MiB |
-| Features, parts, points, triangles, texts | 2^22 each for a tile's lane |
+| Features, parts, points, triangles | 2^22 each for a tile's lane |
+| Texts | 2^22 for a lane of a half or language part |
 | Layers in a tile, columns in a layer | 4,096 each |
 | Holes in a shape | 500 |
 

@@ -148,3 +148,32 @@ test "what a map cannot hold is refused" {
     short.layers[0].ids = []
     assert (try write_map(good, words, [short])).ok() is .None
 }
+
+test "a broken page is refused every time, and does not look empty" {
+    let words = rhumb_tile.Words.new()
+    let settings = whole_with_languages(0, 2)
+    settings.splits = .Some([1])
+    let bytes = write_map(settings, words, some_tiles(0, 2, mut words))?
+    let good = bytes.clone()
+    // The first other page starts right after the root page, with the starts of its three kinds of parts.
+    let pages = 41 + rhumb_tile.little_endian(bytes, 5, 4) + rhumb_tile.little_endian(bytes, 9, 4) + rhumb_tile.little_endian(bytes, 13, 4)
+    for i in 0..3 { bytes[pages + i] = 255 }
+    let broken = rhumb_tile.MapFile.open(bytes)?
+    let piece = rhumb_tile.Piece { place: rhumb_tile.Place { z: 1, x: 0, y: 0 }, grows: false }
+    let whole = rhumb_tile.MapFile.open(good)?
+    assert whole.find(piece)? is .Some(_)
+    assert (try broken.find(piece)).ok() is .None
+    assert (try broken.find(piece)).ok() is .None
+}
+
+test "the limits are for all layers of a tile together" {
+    let some = write_shapes(plain_layer(0, 1).shapes, 4096, Follows.nothing())?
+    let other = write_shapes(plain_layer(0, 1).shapes, 4096, Follows.nothing())?
+    some.head.points = rhumb_tile.MOST - 1
+    other.head.points = 1
+    assert (try check_sizes([some, other])).ok() is .Some(_)
+    let (more, one) = (write_shapes(plain_layer(0, 1).shapes, 4096, Follows.nothing())?, write_shapes(plain_layer(0, 1).shapes, 4096, Follows.nothing())?)
+    more.head.points = rhumb_tile.MOST
+    one.head.points = 1
+    assert (try check_sizes([more, one])).ok() is .None
+}

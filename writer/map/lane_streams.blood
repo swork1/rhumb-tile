@@ -58,11 +58,12 @@ priv fn LaneStreams.tile(mut lane: LaneStreams, words: rhumb_tile.Words, tile: r
         shapes.head.has_properties = has_columns(layer, .Drawing)
         written.push(shapes)
     }
+    check_sizes(written)?
     let drawing = tile_facts(words, tile, over, .Drawing, written)?
     lane.drawing.out.num(282, tile.layers.len())?
     lane.drawing.out.num(290, drawing.texts.len())?
     for i in 0..tile.layers.len() { lane.head(tile.layers[i].name, tile.layers[i].version, written[i].head)? }
-    lane.drawing.append(drawing)
+    lane.drawing.append(drawing)?
     for each in written { lane.shapes.append(each.symbols) }
     lane.other.add_tile(words, tile, over, .Other, written)?
     for i in 0..lane.speech.len() { lane.speech[i].add_tile(words, tile, over, .Language(lane.languages[i]), written)? }
@@ -73,6 +74,19 @@ priv fn LaneStreams.tile(mut lane: LaneStreams, words: rhumb_tile.Words, tile: r
         }
         write_ids(mut lane.ids, tile.layers[i].ids, written[i].parents, above)?
     }
+}
+
+/// The limits are for all layers that a tile has in one lane.
+fn check_sizes(written: Vec<WrittenShapes>) fails { Unfit } {
+    let (features, points, parts, triangles): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for each in written {
+        features += each.head.features
+        points += each.head.points
+        parts += each.head.parts
+        triangles += each.head.triangles
+    }
+    let most = rhumb_tile.MOST
+    fits(features <= most && points <= most && parts <= most && triangles <= most, "a tile is too large")?
 }
 
 /// Says what a layer is before its shapes come.
@@ -86,8 +100,6 @@ priv fn LaneStreams.head(mut lane: LaneStreams, name: u64, version: u64, head: r
     if head.wide { flags |= 4 }
     if head.repeats { flags |= 8 }
     if head.grows { flags |= 64 }
-    let most = rhumb_tile.MOST
-    fits(head.triangles <= most, "a layer has too many triangles")?
     lane.drawing.out.num(283, which)?
     lane.drawing.out.num(284, flags)?
     lane.drawing.out.num(285, head.features)?
@@ -114,7 +126,8 @@ pub fn LaneStreams.pack_names(lane: LaneStreams, words: rhumb_tile.Words) -> Vec
     out
 }
 
-priv fn Facts.append(mut facts: Facts, more: Facts) {
+priv fn Facts.append(mut facts: Facts, more: Facts) fails { Unfit } {
+    fits(facts.texts.len() + more.texts.len() <= rhumb_tile.MOST, "a piece has too many different values")?
     facts.out.append(more.out)
     facts.texts.append_copy(more.texts)
 }
@@ -126,7 +139,7 @@ priv fn Facts.add_tile(
     let more = tile_facts(words, tile, over, source, written)?
     facts.out.num(292, more.texts.len())?
     for layer in tile.layers { facts.out.sym(294, if has_columns(layer, source) { 1 } else { 0 }) }
-    facts.append(more)
+    facts.append(more)?
 }
 
 /// The columns of all layers of a tile from one part of a piece.
@@ -144,7 +157,6 @@ priv fn tile_facts(
         let above = ColumnsAbove { layer, parents: written[i].parents, texts: lent }
         write_columns(mut out, mut texts, words, source, tile.layers[i], above)?
     }
-    fits(texts.list.len() <= rhumb_tile.MOST, "a tile has too many different values")?
     Facts { out, texts: texts.list }
 }
 

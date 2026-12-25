@@ -22,6 +22,7 @@ pub fn make_broken(tiny: Vec<u8>, pair: Vec<u8>) -> BrokenFiles fails { rhumb_ti
     files.add_pages(good)
     files.add_tables(good)?
     files.add_pairs(pair)?
+    files.add_lanes()?
     files.add_bits(good, pair)?
     files.list.sort_by { a, b => a.name.cmp(b.name) }
     files

@@ -50,7 +50,11 @@ pub fn LaneStreams.place(
 priv fn LaneStreams.tile(mut lane: LaneStreams, words: rhumb_tile.Words, tile: rhumb_tile.Tile, over: Option<view rhumb_tile.Tile>) fails { Unfit } {
     let written: Vec<WrittenShapes> = []
     for layer in tile.layers {
-        let shapes = write_shapes(layer.shapes, layer.extent)?
+        let follows = Follows.nothing()
+        if over is .Some(from) {
+            if from.layer(layer.name, layer.extent) is .Some(above) { follows = Follows.find(layer, above, tile.place) }
+        }
+        let shapes = write_shapes(layer.shapes, layer.extent, follows)?
         shapes.head.has_properties = has_columns(layer, .Drawing)
         written.push(shapes)
     }

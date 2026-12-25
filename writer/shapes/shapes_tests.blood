@@ -21,7 +21,7 @@ fn Drawing.add(mut d: Drawing, kind: u64, parts: Vec<Vec<(i64, i64)>>, open: boo
 }
 
 /// Packs the shapes and reads them back.
-fn read_back(written: WrittenShapes) -> rhumb_tile.Shapes fails { rhumb_tile.Bad } {
+fn read_back(written: WrittenShapes, move above: rhumb_tile.AboveParts) -> rhumb_tile.Shapes fails { rhumb_tile.Bad } {
     let counts = Counts.new()
     counts.add(written.symbols, .Shapes)
     let learned = Learned.of(counts)
@@ -29,14 +29,19 @@ fn read_back(written: WrittenShapes) -> rhumb_tile.Shapes fails { rhumb_tile.Bad
     let packed = learned.pack_stream(written.symbols, .Shapes)
     let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.shapes, tables.shape_uses)?
     let s = rhumb_tile.Stream.start(move head, tables.shapes, packed.body, 0)?
-    let back = rhumb_tile.read_shapes(mut s, written.head, rhumb_tile.AboveParts.none())?
+    let back = rhumb_tile.read_shapes(mut s, written.head, above)?
     s.done()?
     back
 }
 
 /// Whether the shapes are the same once they are packed and read back.
 fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails { rhumb_tile.Bad } {
-    let back = read_back(written)?
+    comes_back_over(written, shapes, rhumb_tile.AboveParts.none())?
+}
+
+/// The same, for a layer that may follow the parts above.
+fn comes_back_over(written: WrittenShapes, shapes: rhumb_tile.Shapes, move above: rhumb_tile.AboveParts) -> bool fails { rhumb_tile.Bad } {
+    let back = read_back(written, above)?
     let roles = roles_of(shapes)
     if back.points != shapes.points || back.parts.len() != shapes.parts.len() || back.features.len() != shapes.features.len() { return false }
     for i in 0..shapes.parts.len() {
@@ -45,7 +50,7 @@ fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails {
     }
     for i in 0..shapes.features.len() {
         let (a, b) = (back.features[i], shapes.features[i])
-        if a.kind != b.kind || a.parts != b.parts { return false }
+        if a.kind != b.kind || a.parts != b.parts || a.parent != written.parents[i] { return false }
     }
     true
 }
@@ -77,7 +82,7 @@ test "points, lines, areas and features without a type come back" {
             }
             d.add(kind, parts, seed % 3 == 0 && next(mut x) % 2 == 0)
         }
-        let written = write_shapes(d.shapes, 4096)?
+        let written = write_shapes(d.shapes, 4096, Follows.nothing())?
         assert written.head.wide == (seed % 5 == 0)
         assert comes_back(written, d.shapes)?
     }
@@ -93,9 +98,9 @@ test "each way to start is used where it is smallest, and comes back" {
         scattered.add(1, [[(3000 + (next(mut x) % 90).to_i64(), 3000 + (next(mut x) % 90).to_i64())]], false)
         on_path.add(1, [[((i % 8 & 1 | (i / 4 & 1) << 1 | (i / 16 & 1) << 2).to_i64() * 8, ((i / 2 & 1) | (i / 8 & 1) << 1 | (i / 32 & 1) << 2).to_i64() * 8)]], false)
     }
-    let first = write_shapes(near.shapes, 4096)?
-    let second = write_shapes(scattered.shapes, 4096)?
-    let third = write_shapes(on_path.shapes, 4096)?
+    let first = write_shapes(near.shapes, 4096, Follows.nothing())?
+    let second = write_shapes(scattered.shapes, 4096, Follows.nothing())?
+    let third = write_shapes(on_path.shapes, 4096, Follows.nothing())?
     assert first.head.start_mode < 2 && second.head.start_mode == 2 && third.head.start_mode == 3
     assert comes_back(first, near.shapes)? && comes_back(second, scattered.shapes)? && comes_back(third, on_path.shapes)?
 }
@@ -110,7 +115,7 @@ test "a border that two areas share is sent once" {
     let d = Drawing.new()
     d.add(3, [left], false)
     d.add(3, [right], false)
-    let written = write_shapes(d.shapes, 4096)?
+    let written = write_shapes(d.shapes, 4096, Follows.nothing())?
     assert written.head.repeats
     assert comes_back(written, d.shapes)?
 }
@@ -122,11 +127,11 @@ test "rings that turn the other way are holes, and rings without a size are left
         [(200, 0), (300, 0), (300, 100)],
     ], false)
     assert roles_of(d.shapes) == [.Outline, .Hole, .LeftOut, .Outline]
-    assert comes_back(write_shapes(d.shapes, 4096)?, d.shapes)?
+    assert comes_back(write_shapes(d.shapes, 4096, Follows.nothing())?, d.shapes)?
 }
 
 test "a point beyond 2^24 is refused" {
     let d = Drawing.new()
     d.add(1, [[(16777217, 0)]], false)
-    assert (try write_shapes(d.shapes, 4096)).ok() is .None
+    assert (try write_shapes(d.shapes, 4096, Follows.nothing())).ok() is .None
 }

@@ -5,17 +5,17 @@ namespace rhumb_tile
 const MARGIN: i64 = 512
 
 @derive(Copy)
-priv struct AbovePart {
-    points: Run,
-    kind: u64,
-    closed: bool,
-    feature: u64,
+pub struct AbovePart {
+    pub points: Run,
+    pub kind: u64,
+    pub closed: bool,
+    pub feature: u64,
 }
 
 /// The parts of the layer above that reach into a tile, in the coordinates of that tile.
 pub struct AboveParts {
-    parts: Vec<AbovePart>,
-    points: Vec<Point>,
+    pub parts: Vec<AbovePart>,
+    pub points: Vec<Point>,
 }
 
 pub fn AboveParts.none() -> AboveParts { AboveParts { parts: [], points: [] } }
@@ -162,7 +162,7 @@ priv fn ShapeReader.between(mut r: ShapeReader, mut s: Stream, area: u64, target
 }
 
 /// The nearest whole number. Halves go up.
-priv fn rounded(v: f64) -> i64 {
+pub fn rounded(v: f64) -> i64 {
     let low = v.floor()
     low.to_i64() + (if v - low >= 0.5 { 1 } else { 0 })
 }

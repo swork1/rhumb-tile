@@ -41,9 +41,9 @@ test "the triangles of an area fill exactly that area, holes left open" {
         }
         d.add(3, rings, false)
         d.add(3, [star(mut x, (9000, 100), 5, 20, 90, true)], round % 2 == 0)
-        let written = write_shapes(d.shapes, 4096)?
+        let written = write_shapes(d.shapes, 4096, Follows.nothing())?
         assert comes_back(written, d.shapes)?
-        assert filled(read_back(written)?) == size_of(d.shapes)
+        assert filled(read_back(written, rhumb_tile.AboveParts.none())?) == size_of(d.shapes)
     }
 }
 
@@ -65,9 +65,9 @@ test "areas that cross themselves, and holes that are not inside, still come bac
             }
             d.add(3, rings, false)
         }
-        let written = write_shapes(d.shapes, 4096)?
+        let written = write_shapes(d.shapes, 4096, Follows.nothing())?
         assert comes_back(written, d.shapes)?
-        some += read_back(written)?.triangles.len()
+        some += read_back(written, rhumb_tile.AboveParts.none())?.triangles.len()
     }
     assert some > 1000
 }
@@ -83,8 +83,8 @@ test "of very many holes only the largest are kept open" {
     d.add(3, rings, false)
     let roles = roles_of(d.shapes)
     assert roles[1] == .LeftOut && roles[600] == .Hole
-    let written = write_shapes(d.shapes, 4096)?
-    assert comes_back(written, d.shapes)? && filled(read_back(written)?) == size_of(d.shapes)
+    let written = write_shapes(d.shapes, 4096, Follows.nothing())?
+    assert comes_back(written, d.shapes)? && filled(read_back(written, rhumb_tile.AboveParts.none())?) == size_of(d.shapes)
 }
 
 test "an area without a size has no triangles" {
@@ -92,6 +92,6 @@ test "an area without a size has no triangles" {
     d.add(3, [[(0, 0), (10, 10), (20, 20), (5, 5)]], false)
     d.add(3, [[(7, 7)]], false)
     d.add(3, [[]], false)
-    let written = write_shapes(d.shapes, 4096)?
+    let written = write_shapes(d.shapes, 4096, Follows.nothing())?
     assert comes_back(written, d.shapes)? && written.head.triangles == 0
 }

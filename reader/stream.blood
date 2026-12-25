@@ -1,0 +1,120 @@
+/// Streams of small symbols, packed with rANS (section 5 of the spec).
+namespace rhumb_tile
+
+const LOWEST_STATE: u64 = 1 << 15
+
+/// What a lane says about a stream before the stream itself.
+pub struct StreamHead {
+    pub length: u64,
+    words: u64,
+    rare: u64,
+    /// For each context, the table it uses in this lane.
+    table_of: Vec<u8>,
+}
+
+pub struct Stream {
+    slots: [u32],
+    table_of: Vec<u8>,
+    body: [u8],
+    state: u64,
+    word: u64,
+    word_end: u64,
+    rare: u64,
+    rare_end: u64,
+    bit: u64,
+    /// How many more things this lane may hold; see [[Stream.spend]].
+    pub room: u64,
+}
+
+pub fn StreamHead.read(mut b: Bytes, slots: Vec<u32>, uses: Vec<u8>) -> StreamHead fails { Bad } {
+    let head = StreamHead { words: b.varint()?, rare: b.varint()?, length: b.varint()?, table_of: uses.clone() }
+    need(head.length >= 4 + 2 * head.words + head.rare, "stream too short")?
+    let context: u64 = 0
+    for i in 0..b.varint()? {
+        let step = b.varint()?
+        need(step > 0 || i == 0, "contexts must go up")?
+        context += step
+        need(context < head.table_of.len(), "no such context")?
+        let table = b.u8()?
+        need(table * SLOTS < slots.len(), "no such table")?
+        head.table_of[context] = table.to_u8()
+    }
+    head
+}
+
+pub fn Stream.start(move head: StreamHead, slots: [u32], body: [u8], room: u64) -> Stream from { slots, body } fails { Bad } {
+    let state = little_endian(body, 0, 4)
+    need(LOWEST_STATE <= state && state < 1 << 31, "bad starting state")?
+    let word_end = 4 + 2 * head.words
+    let rare_end = word_end + head.rare
+    Stream {
+        slots, table_of: head.table_of, body, state, word: 4, word_end, rare: word_end, rare_end, bit: 8 * rare_end, room,
+    }
+}
+
+pub fn Stream.sym(mut s: Stream, context: u64) -> u64 fails { Bad } {
+    let slot = s.slots[s.table_of[context].to_u64() * SLOTS + s.state % SLOTS].to_u64()
+    s.state = (slot >> 8 & 4095) * (s.state / SLOTS) + (slot >> 20)
+    if s.state < LOWEST_STATE {
+        need(s.word < s.word_end, "out of words")?
+        s.state = s.state << 16 | little_endian(s.body, s.word, 2)
+        s.word += 2
+    }
+    let symbol = slot & 255
+    if symbol < 255 { return symbol }
+    need(s.rare < s.rare_end, "out of rare bytes")?
+    s.rare += 1
+    s.body[s.rare - 1].to_u64()
+}
+
+/// A symbol that must be at most `most`.
+pub fn Stream.pick(mut s: Stream, context: u64, most: u64) -> u64 fails { Bad } {
+    let symbol = s.sym(context)?
+    need(symbol <= most, "symbol out of range")?
+    symbol
+}
+
+/// The next `n` plain bits, at most 64.
+pub fn Stream.plain(mut s: Stream, n: u64) -> u64 fails { Bad } {
+    need(s.bit + n <= 8 * s.body.len(), "out of plain bits")?
+    let value: u64 = 0
+    let have: u64 = 0
+    while have < n {
+        let skip = s.bit % 8
+        let got = std.num.min(8 - skip, n - have)
+        value |= (s.body[s.bit / 8].to_u64() >> skip & (1 << got) - 1) << have
+        have += got
+        s.bit += got
+    }
+    value
+}
+
+/// The number that starts with this symbol.
+pub fn Stream.finish(mut s: Stream, symbol: u64) -> u64 fails { Bad } {
+    if symbol < 128 { return symbol }
+    need(symbol <= 228, "symbol out of range")?
+    if symbol == 228 { return s.plain(53)? }
+    let e = (symbol - 128) / 4 + 7
+    (1 << e) + (symbol - 128) % 4 * (1 << (e - 2)) + s.plain(e - 2)?
+}
+
+pub fn Stream.num(mut s: Stream, context: u64) -> u64 fails { Bad } {
+    let symbol = s.sym(context)?
+    s.finish(symbol)?
+}
+
+pub fn Stream.zig(mut s: Stream, context: u64) -> i64 fails { Bad } { zigzag(s.num(context)?) }
+
+pub fn Stream.done(mut s: Stream) fails { Bad } {
+    need(s.state == LOWEST_STATE, "stream does not end well")?
+    need(s.word == s.word_end && s.rare == s.rare_end, "stream has more than was read")?
+    let left = 8 * s.body.len() - s.bit
+    need(left < 8 && s.plain(left)? == 0, "plain bits left over")?
+}
+
+/// Takes room for `n` more things, or refuses. A symbol can take no bytes at all, so a tiny file could
+/// otherwise ask for more memory than any computer has.
+pub fn Stream.spend(mut s: Stream, n: u64) fails { Bad } {
+    need(n <= s.room, "needs more room than this reader gives")?
+    s.room -= n
+}

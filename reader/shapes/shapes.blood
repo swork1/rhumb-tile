@@ -1,0 +1,114 @@
+/// The shapes of a layer, as they come out of a map.
+namespace rhumb_tile
+
+pub const POINT: u64 = 1
+pub const AREA: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+/// Items `start` to `end` of a list.
+@derive(Copy, Eq, Show)
+pub struct Run {
+    pub start: u64,
+    pub end: u64,
+}
+
+pub fn Run.len(r: Run) -> u64 { r.end - r.start }
+
+/// What a ring of an area is. The parts of points and lines are all `Outline`.
+@derive(Copy, Eq, Show)
+pub enum Role {
+    /// The outline of a shape.
+    Outline
+    /// A hole in the shape before it.
+    Hole
+    /// A ring that is not filled.
+    LeftOut
+}
+
+@derive(Copy, Eq, Show)
+pub struct Part {
+    pub points: Run,
+    /// The point that closes a ring is not repeated.
+    pub closed: bool,
+    pub role: Role,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Feature {
+    /// 0 to 3: unknown, point, line, area. As in a vector tile.
+    pub kind: u64,
+    pub parts: Run,
+    pub triangles: Run,
+    /// The feature of the layer above that it goes on from.
+    pub parent: Option<u64>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Triangle {
+    pub a: Point,
+    pub b: Point,
+    pub c: Point,
+}
+
+/// All features of a layer. Their parts, points and triangles are kept in one list each.
+pub struct Shapes {
+    pub features: Vec<Feature>,
+    pub parts: Vec<Part>,
+    pub points: Vec<Point>,
+    pub triangles: Vec<Triangle>,
+}
+
+pub fn Shapes.new() -> Shapes { Shapes { features: [], parts: [], points: [], triangles: [] } }
+
+/// The points of a part.
+pub fn Shapes.points_of(shapes: Shapes, part: Part) -> [Point] { shapes.points.view_of()[part.points.start..part.points.end] }
+
+/// How long the shape of a feature is, and whether the edge of the tile cuts it.
+@derive(Copy)
+pub struct Reach {
+    pub length: f64,
+    pub cut: bool,
+}
+
+pub fn Shapes.reaches(shapes: Shapes, extent: i64) -> Vec<Reach> {
+    let found: Vec<Reach> = Vec.with_capacity(shapes.features.len())
+    for feature in shapes.features {
+        let length = 0.0
+        let cut = false
+        for i in feature.parts.start..feature.parts.end {
+            let part = shapes.parts[i]
+            let points = shapes.points_of(part)
+            for p in points { cut = cut || p.x < 0 || p.y < 0 || p.x >= extent || p.y >= extent }
+            for j in 1..points.len() + (if part.closed { 1 } else { 0 }) {
+                let from = points[j - 1]
+                let to = points[j % points.len()]
+                let dx = (to.x - from.x).to_f64()
+                let dy = (to.y - from.y).to_f64()
+                length += (dx * dx + dy * dy).sqrt()
+            }
+        }
+        found.push(Reach { length: if length > 0.5 { length } else { 0.5 }, cut })
+    }
+    found
+}
+
+/// How many points the round of a part has: all its points in order, with one more before them and one
+/// after them (two for a ring), so that every point has neighbours. A repeated run walks along it.
+pub fn Shapes.round_len(shapes: Shapes, part: u64) -> u64 {
+    shapes.parts[part].points.len() + (if shapes.parts[part].closed { 3 } else { 2 })
+}
+
+pub fn Shapes.round_point(shapes: Shapes, part: u64, index: u64) -> Point {
+    let ring = shapes.parts[part]
+    let n = ring.points.len()
+    let i = if index > 0 && index <= n { index - 1 }
+        else if ring.closed { (index + n - 1) % n }
+        else if index == 0 { 0 }
+        else { n - 1 }
+    shapes.points[ring.points.start + i]
+}

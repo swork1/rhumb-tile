@@ -1,0 +1,120 @@
+/// Parts that are sent point by point, or that repeat points sent before (section 7 of the spec).
+namespace rhumb_tile
+
+/// Coordinates never go beyond this, and without the *wide* flag not beyond the second one.
+const FAR: i64 = 1 << 24
+const NEAR: i64 = 32767
+
+/// A number of its own for each point that [[ShapeReader.push]] lets through.
+pub fn Point.key(p: Point) -> u64 { (p.x + FAR).to_u64() << 32 | (p.y + FAR).to_u64() }
+
+/// Adds a point, unless it is too far away.
+pub fn ShapeReader.push(mut r: ShapeReader, x: i64, y: i64) fails { Bad } { r.out.points.push(r.near(x, y)?) }
+
+pub fn ShapeReader.near(r: ShapeReader, x: i64, y: i64) -> Point fails { Bad } {
+    let far = if r.head.wide { FAR } else { NEAR }
+    need(-far <= x && x <= far && -far <= y && y <= far, "point too far away")?
+    Point { x, y }
+}
+
+/// How far a point is from the last one, as a class from 0 to `most`.
+pub fn size_class(v: i64, most: u64) -> u64 { std.num.min(most, bits(v.abs().to_u64())) }
+
+priv fn ShapeReader.first_point(mut r: ShapeReader, mut s: Stream) -> Point fails { Bad } {
+    let low = r.head.lowest
+    let mode = r.head.start_mode
+    if mode == 2 { return Point { x: low.x + s.num(40)?.to_i64(), y: low.y + s.num(41)?.to_i64() } }
+    if mode == 3 {
+        r.path += s.num(40)?
+        need(r.path < 1 << 32, "path too long")?
+        let x: u64 = 0
+        let y: u64 = 0
+        for i in 0..16 {
+            x |= (r.path >> 2 * i & 1) << i
+            y |= (r.path >> 2 * i + 1 & 1) << i
+        }
+        return Point { x: low.x + x.to_i64(), y: low.y + y.to_i64() }
+    }
+    let dx = s.zig(44 + mode * 44 + r.kind * 11 + r.start_class)?
+    r.start_class = size_class(dx, 10)
+    let dy = s.zig(132 + mode * 33 + (if r.kind > 1 { r.kind - 1 } else { 0 }) * 11 + r.start_class)?
+    let from = if mode == 1 { r.start } else { r.at }
+    Point { x: from.x + dx, y: from.y + dy }
+}
+
+/// A walk along the round of a part that was sent before.
+priv struct Repeat {
+    part: u64,
+    index: u64,
+    back: bool,
+    /// How many points came from it so far; 0 when nothing is repeated.
+    run: u64,
+}
+
+pub fn ShapeReader.own_points(mut r: ShapeReader, mut s: Stream, length: u64) fails { Bad } {
+    let start = r.first_point(mut s)?
+    r.push(start.x, start.y)?
+    if r.head.start_mode == 1 { r.start = start }
+    let area: u64 = if r.kind == AREA { 1 } else { 0 }
+    let repeat = Repeat { part: 0, index: 0, back: false, run: 0 }
+    let last = Point { x: 0, y: 0 }
+    let before = last
+    for i in 1..length {
+        let here = r.out.points[r.out.points.len() - 1]
+        let move_by = Point { x: 0, y: 0 }
+        if r.repeated(mut s, mut repeat, here)? is .Some(found) {
+            move_by = Point { x: found.x - here.x, y: found.y - here.y }
+        } else if i == 1 {
+            let dx = s.zig(198 + r.kind)?
+            move_by = Point { x: dx, y: s.zig(202 + size_class(dx, 9) + area * 10)? }
+        } else {
+            move_by = next_move(mut s, area, last, if area == 1 { .Some(before) } else { .None })?
+        }
+        r.push(here.x + move_by.x, here.y + move_by.y)?
+        before = last
+        last = move_by
+    }
+}
+
+/// The next point of a repeated run, or `.None` when the next point is sent on its own.
+priv fn ShapeReader.repeated(r: ShapeReader, mut s: Stream, mut repeat: Repeat, here: Point) -> Option<Point> fails { Bad } {
+    if !r.head.repeats || r.kind == POINT || r.kind == 0 { return .None }
+    let stopped: u64 = 0
+    if repeat.run > 0 {
+        if s.pick(34 + std.num.min(3, repeat.run - 1), 1)? == 1 { return .Some(r.step(mut repeat)) }
+        repeat.run = 0
+        stopped = 1
+    }
+    let .Some(sent) = r.sent.get_cloned(here.key()) else { return .None }
+    let way = s.pick(38 + stopped, 2)?
+    if way == 0 { return .None }
+    repeat = Repeat { part: sent.part, index: sent.index, back: way == 1, run: 0 }
+    .Some(r.step(mut repeat))
+}
+
+priv fn ShapeReader.step(r: ShapeReader, mut repeat: Repeat) -> Point {
+    if repeat.back { repeat.index -= 1 } else { repeat.index += 1 }
+    let ends = repeat.index == 0 || repeat.index == r.out.round_len(repeat.part) - 1
+    repeat.run = if ends { 0 } else { repeat.run + 1 }
+    r.out.round_point(repeat.part, repeat.index)
+}
+
+/// A move, told from the one before it (`last`), and for areas also from the one before that.
+pub fn next_move(mut s: Stream, area: u64, last: Point, before: Option<Point>) -> Point fails { Bad } {
+    let steep = last.y.abs() > last.x.abs()
+    let long = if steep { last.y.abs() } else { last.x.abs() }
+    let short = if steep { last.x.abs() } else { last.y.abs() }
+    let slope: u64 = if short == 0 { 0 } else if 4 * short < long { 1 } else if 2 * short < long { 2 } else { 3 }
+    let first = s.sym(222 + area * 40 + size_class(long, 9) * 4 + slope)?
+    if before is .Some(b) && first >= 240 && first <= 248 {
+        let nine = (first - 240).to_i64()
+        return Point { x: nine / 3 - 1 - b.x, y: nine % 3 - 1 - b.y }
+    }
+    let u = zigzag(s.finish(first)?)
+    let w = s.zig(302 + area * 80 + size_class(u, 9) * 8 + (if u < 0 { 4 } else { 0 }) + slope)?
+    if last.x < 0 && steep { w = - w }
+    if last.y < 0 && steep { u = - u }
+    if last.x < 0 && !steep { u = - u }
+    if last.y < 0 && !steep { w = - w }
+    if steep { Point { x: w, y: u } } else { Point { x: u, y: w } }
+}

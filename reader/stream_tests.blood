@@ -1,0 +1,42 @@
+namespace rhumb_tile
+
+/// A table where one symbol has all the odds, so that it takes no bytes at all.
+fn only(symbol: u64) -> Vec<u32> {
+    let slots: Vec<u32> = []
+    for i in 0..SLOTS { slots.push((symbol | SLOTS << 8 | i << 20).to_u32()) }
+    slots
+}
+
+test "a number is a symbol, and for large ones plain bits" {
+    // The state is 32,768 and no words follow. Then the plain bits 10110, lowest first: 13, and 0 left over.
+    let slots = only(128)
+    let head = StreamHead.read(mut Bytes.new(b"\x00\x00\x05\x00"), slots, [0])?
+    let s = Stream.start(move head, slots, b"\x00\x80\x00\x00\x0d", 0)?
+    assert s.num(0)? == 128 + 13
+    s.done()?
+}
+
+test "a stream must be used up" {
+    let slots = only(5)
+    let head = StreamHead.read(mut Bytes.new(b"\x00\x00\x05\x00"), slots, [0])?
+    let s = Stream.start(move head, slots, b"\x00\x80\x00\x00\x00", 0)?
+    assert s.num(0)? == 5
+    assert (try s.done()).ok() is .None
+}
+
+test "a lane cannot ask for more room than there is" {
+    let slots = only(1)
+    let head = StreamHead.read(mut Bytes.new(b"\x00\x00\x04\x00"), slots, [0])?
+    let s = Stream.start(move head, slots, b"\x00\x80\x00\x00", 10)?
+    s.spend(8)?
+    assert (try s.spend(3)).ok() is .None
+    s.spend(2)?
+}
+
+test "a changed context must exist, and so must its table" {
+    let slots = only(1)
+    let far = Bytes.new(b"\x00\x00\x04\x01\x01\x00")
+    assert (try StreamHead.read(mut far, slots, [0])).ok() is .None
+    let missing = Bytes.new(b"\x00\x00\x04\x01\x00\x01")
+    assert (try StreamHead.read(mut missing, slots, [0])).ok() is .None
+}

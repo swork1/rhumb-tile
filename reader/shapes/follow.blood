@@ -1,0 +1,168 @@
+/// Parts that follow a part of the tile above (section 7 of the spec).
+namespace rhumb_tile
+
+/// How far around a tile the parts of the layer above still count.
+const MARGIN: i64 = 512
+
+@derive(Copy)
+priv struct AbovePart {
+    points: Run,
+    kind: u64,
+    closed: bool,
+    feature: u64,
+}
+
+/// The parts of the layer above that reach into a tile, in the coordinates of that tile.
+pub struct AboveParts {
+    parts: Vec<AbovePart>,
+    points: Vec<Point>,
+}
+
+pub fn AboveParts.none() -> AboveParts { AboveParts { parts: [], points: [] } }
+
+/// `right` and `low` say which of the four places below this is: 1 for the right ones, and for the lower ones.
+pub fn AboveParts.from_layer(shapes: Shapes, extent: i64, right: u64, low: u64) -> AboveParts {
+    let above = AboveParts.none()
+    let most = extent + MARGIN
+    for f in 0..shapes.features.len() {
+        let feature = shapes.features[f]
+        for i in feature.parts.start..feature.parts.end {
+            let part = shapes.parts[i]
+            if part.points.len() == 0 { continue }
+            let start = above.points.len()
+            let lowest = Point { x: std.i64.MAX, y: std.i64.MAX }
+            let highest = Point { x: std.i64.MIN, y: std.i64.MIN }
+            for p in shapes.points_of(part) {
+                let q = Point { x: 2 * p.x - right.to_i64() * extent, y: 2 * p.y - low.to_i64() * extent }
+                lowest = Point { x: std.num.min(lowest.x, q.x), y: std.num.min(lowest.y, q.y) }
+                highest = Point { x: std.num.max(highest.x, q.x), y: std.num.max(highest.y, q.y) }
+                above.points.push(q)
+            }
+            if highest.x >= -MARGIN && highest.y >= -MARGIN && lowest.x <= most && lowest.y <= most {
+                let points = Run { start, end: above.points.len() }
+                above.parts.push(AbovePart { points, kind: feature.kind, closed: part.closed, feature: f })
+            } else {
+                above.points.truncate(start)
+            }
+        }
+    }
+    above
+}
+
+/// Reads a part of `length` points that follows a part above.
+pub fn ShapeReader.follow(mut r: ShapeReader, mut s: Stream, length: u64) fails { Bad } {
+    let which = r.last_followed + 1 + s.zig(797 + r.kind)?
+    need(which >= 0 && which < r.above.parts.len().to_i64(), "no such part above")?
+    r.last_followed = which
+    let part = r.above.parts[which.to_u64()]
+    need(part.kind == r.kind, "part above has another type")?
+    if r.parent is .None { r.parent = .Some(part.feature) }
+    if r.kind == POINT {
+        need(length == 1, "only single points can follow")?
+        let p = r.nudged(mut s, 807, r.above.points[part.points.start])?
+        r.out.points.push(p)
+        return
+    }
+    let area: u64 = if r.kind == AREA { 1 } else { 0 }
+    let j = s.num(801 + area)?
+    let lead = s.num(803 + area)?
+    need(j < part.points.len() && lead < length, "no such point")?
+    r.lead_in(mut s, area, r.above.points[part.points.start + j], lead)?
+    let start = r.out.points.len() - lead - 1
+    r.follow_on(mut s, area, part, j, Run { start, end: start + length })?
+}
+
+/// The first point that follows one above, and the `lead` points before it, which are sent last one first.
+priv fn ShapeReader.lead_in(mut r: ShapeReader, mut s: Stream, area: u64, from: Point, lead: u64) fails { Bad } {
+    let points: Vec<Point> = [r.nudged(mut s, 805 + area, from)?]
+    for i in 0..lead {
+        let dx = s.zig(1150 + area)?
+        let dy = s.zig(1152 + area * 10 + size_class(dx, 9))?
+        points.push(r.near(points[i].x + dx, points[i].y + dy)?)
+    }
+    for i in 0..points.len() { r.out.points.push(points[points.len() - 1 - i]) }
+}
+
+/// Goes along the part above from its point `j`, until this part has all its points.
+priv fn ShapeReader.follow_on(mut r: ShapeReader, mut s: Stream, area: u64, along: AbovePart, move j: u64, part: Run) fails { Bad } {
+    let size = along.points.len()
+    let first = along.points.start
+    let used: u64 = 0
+    let before: u64 = 0
+    while r.out.points.len() < part.end {
+        let here = r.out.points[r.out.points.len() - 1]
+        let reach: i64 = 0
+        let out: u64 = 0
+        if along.closed || j + 1 < size {
+            let next = r.above.points[first + (j + 1) % size]
+            reach = std.num.max((next.x - here.x).abs(), (next.y - here.y).abs())
+            let extent = r.head.extent
+            if next.x < 0 || next.y < 0 || next.x > extent || next.y > extent { out = 1 }
+        }
+        let op = s.pick(808 + ((area * 4 + before) * 2 + out) * 11 + size_class(reach, 10), 45)?
+        if op == 45 { return r.leave(mut s, area, part)? }
+        let new = op / 5 + (if op / 5 == 8 { s.num(988)? } else { 0 })
+        let skipped = op % 5 + (if op % 5 == 4 { s.num(989)? } else { 0 })
+        used += 1 + skipped
+        need(if along.closed { used <= size } else { j + 1 + skipped < size }, "past the end of the part above")?
+        j = (j + 1 + skipped) % size
+        need(r.out.points.len() + new + 1 <= part.end, "too many new points")?
+        let target = r.nudged(mut s, 805 + area, r.above.points[first + j])?
+        for i in 0..new { r.between(mut s, area, target, new - i)? }
+        r.out.points.push(target)
+        before = (if new > 0 { 1 } else { 0 }) + (if skipped > 0 { 2 } else { 0 })
+    }
+}
+
+/// The rest of a part that does not go back to the part above.
+priv fn ShapeReader.leave(mut r: ShapeReader, mut s: Stream, area: u64, part: Run) fails { Bad } {
+    let last = Point { x: 0, y: 0 }
+    let n = r.out.points.len()
+    if n - part.start > 1 {
+        last = Point { x: r.out.points[n - 1].x - r.out.points[n - 2].x, y: r.out.points[n - 1].y - r.out.points[n - 2].y }
+    }
+    for i in n..part.end {
+        last = next_move(mut s, area, last, .None)?
+        let here = r.out.points[i - 1]
+        r.push(here.x + last.x, here.y + last.y)?
+    }
+}
+
+priv fn ShapeReader.nudged(r: ShapeReader, mut s: Stream, context: u64, from: Point) -> Point fails { Bad } {
+    let nine = s.pick(context, 8)?.to_i64()
+    r.near(from.x + nine / 3 - 1, from.y + nine % 3 - 1)?
+}
+
+/// Adds a new point on the way to `target`, with `left` new points to go, this one too.
+priv fn ShapeReader.between(mut r: ShapeReader, mut s: Stream, area: u64, target: Point, left: u64) fails { Bad } {
+    let here = r.out.points[r.out.points.len() - 1]
+    let dx = target.x - here.x
+    let dy = target.y - here.y
+    let steep = dy.abs() > dx.abs()
+    let along = if steep { dy } else { dx }
+    let across = if steep { dx } else { dy }
+    let length = along.abs().to_u64()
+    let k = if length < 16 { 0 } else { bits(length) - 4 }
+    let group = area * 3 + std.num.min(3, left) - 1
+    let symbol = s.sym(990 + group * 16 + (if length < 16 { length / 2 } else { length >> k }))?
+    let a: i64 = 0
+    if symbol == 200 {
+        let v = s.num(1086)?.to_i64()
+        a = if v % 2 == 1 { - (v + 1) / 2 } else { length.to_i64() + v / 2 }
+    } else {
+        need(symbol < 16, "symbol out of range")?
+        a = ((symbol << k) + s.plain(k)?).to_i64()
+    }
+    // Farther than this is outside every tile. Checked here, so that the product below stays exact.
+    need(a.abs() <= 1 << 26, "point too far away")?
+    let w = s.zig(1090 + group * 10 + size_class(along, 9))?
+    if length > 0 { w += rounded((across * a).to_f64() / length.to_f64()) }
+    if along < 0 { a = - a }
+    if steep { r.push(here.x + w, here.y + a)? } else { r.push(here.x + a, here.y + w)? }
+}
+
+/// The nearest whole number. Halves go up.
+priv fn rounded(v: f64) -> i64 {
+    let low = v.floor()
+    low.to_i64() + (if v - low >= 0.5 { 1 } else { 0 })
+}

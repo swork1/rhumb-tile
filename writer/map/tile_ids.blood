@@ -1,0 +1,84 @@
+/// Tile ids: they tell two versions of a tile apart (section 4 of the spec).
+namespace rhumb_tile_writer
+
+/// An id for every tile, by number. It changes when anything in the tile does, also which half something is in.
+pub fn tile_ids(tiles: Tiles, words: rhumb_tile.Words) -> Vec<u32> {
+    let ids: Vec<u32> = []
+    for n in 0..tiles.lanes[0].len() {
+        let all: Vec<u8> = []
+        for lane in tiles.lanes {
+            push_bytes_of(mut all, lane[n].layers.len(), 4)
+            for layer in lane[n].layers { push_layer(mut all, layer, words) }
+        }
+        let hash = std.hash.blake3(all)
+        let id = hash[0].to_u32() | hash[1].to_u32() << 8 | hash[2].to_u32() << 16 | hash[3].to_u32() << 24
+        ids.push(if id == 0 { 1 } else { id })
+    }
+    ids
+}
+
+fn push_layer(mut out: Vec<u8>, layer: rhumb_tile.Layer, words: rhumb_tile.Words) {
+    push_text(mut out, words.text(layer.name))
+    push_bytes_of(mut out, layer.extent.to_u64(), 4)
+    push_bytes_of(mut out, layer.version, 8)
+    push_bytes_of(mut out, layer.shapes.features.len(), 4)
+    for i in 0..layer.shapes.features.len() {
+        let feature = layer.shapes.features[i]
+        out.push(feature.kind.to_u8())
+        push_bytes_of(mut out, layer.ids[i], 8)
+        push_bytes_of(mut out, feature.parts.len(), 4)
+        for p in feature.parts.start..feature.parts.end {
+            let part = layer.shapes.parts[p]
+            out.push(if part.closed { 1 } else { 0 })
+            push_bytes_of(mut out, part.points.len(), 4)
+            for point in layer.shapes.points_of(part) {
+                push_bytes_of(mut out, folded(point.x), 4)
+                push_bytes_of(mut out, folded(point.y), 4)
+            }
+        }
+    }
+    // Always in the same order, and without the empty ones: they are not in the file.
+    let filled: Vec<(u64, u64)> = []
+    for i in 0..layer.columns.len() {
+        if layer.columns[i].list.len() == 0 { continue }
+        filled.push((match layer.columns[i].source {
+            .Drawing => 0
+            .Other => 1
+            .Language { number } => 2 + number
+        }, i))
+    }
+    filled.sort_by { a, b => a.0.cmp(b.0) }
+    push_bytes_of(mut out, filled.len(), 4)
+    for (source, i) in filled {
+        push_columns(mut out, source, layer.columns[i], words)
+    }
+}
+
+priv fn push_columns(mut out: Vec<u8>, source: u64, columns: rhumb_tile.Columns, words: rhumb_tile.Words) {
+    push_bytes_of(mut out, source, 4)
+    push_bytes_of(mut out, columns.list.len(), 4)
+    for column in columns.list {
+        push_text(mut out, words.text(column.name))
+        for cell in column.cells { push_cell(mut out, cell, words) }
+    }
+}
+
+priv fn push_cell(mut out: Vec<u8>, cell: rhumb_tile.Cell, words: rhumb_tile.Words) {
+    match cell {
+        .Nothing => out.push(0)
+        .Text { word } => {
+            out.push(1)
+            push_text(mut out, words.text(word))
+        }
+        .Number { value } => {
+            out.push(2)
+            push_bytes_of(mut out, value.to_bits(), 8)
+        }
+        .Flag { value } => out.push(if value { 4 } else { 3 })
+    }
+}
+
+priv fn push_text(mut out: Vec<u8>, text: str) {
+    push_bytes_of(mut out, text.len(), 4)
+    out.push_bytes(std.bytes.of_str(text))
+}

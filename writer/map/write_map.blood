@@ -1,0 +1,106 @@
+/// Writes a whole map (section 2 of the spec).
+namespace rhumb_tile_writer
+
+/// The bytes of a map file with these tiles. They are given as a reader gives them: the names and texts are
+/// numbers in `words`, and every property says in which part of a piece it goes. What a reader works out itself
+/// may be left as it is: roles, triangles, parents, and whether a layer grows.
+pub fn write_map(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile.Tile>) -> Vec<u8> fails { Unfit } {
+    let given: Vec<u64> = []
+    if settings.splits is .Some(list) { given = list.clone() }
+    let about = check_description(settings.describe(given, .None, .None))?
+    let sorted = Tiles.sort(settings, words, move tiles)?
+    let counts = Counts.new()
+    let streams: Vec<PieceStreams> = []
+    for piece in all_pieces(about, sorted) {
+        let made = PieceStreams.gather(about, words, sorted, piece)?
+        made.count(mut counts)
+        streams.push(made)
+    }
+    let ids: Vec<u32> = []
+    if streams.any({ s => s.piece.grows }) { ids = tile_ids(sorted, words) }
+    let learned = Learned.of(counts)
+    let tables = learned.pack()
+    let packed: Vec<PackedPiece> = []
+    let languages = settings.languages.len() > 0
+    let sizes = Sizes { numbers: std.BTreeMap.new(), list: [], kinds: if languages { 3 } else { 2 } }
+    for each in streams {
+        let piece = each.pack(learned, words, languages, ids)?
+        sizes.numbers.insert(each.piece.key(), sizes.list.len())
+        sizes.list.push([piece.drawing.len(), piece.other.len(), piece.speech.len()])
+        packed.push(piece)
+    }
+    let id: Option<str> = if settings.tables_id { .Some(settings.name_tables(tables)) } else { .None }
+    let mean = means(about, streams, packed)
+    let splits = given.clone()
+    if settings.splits is .None {
+        // The splits are in the description too, which takes a few bytes for each.
+        let before = 41 + settings.describe(splits, id, .Some(mean)).len() + 3 * (about.max - about.min) + tables.len()
+        splits = best_splits(about, sorted, sizes, before)
+    }
+    let description = settings.describe(splits, id, .Some(mean))
+    check_description(description)?
+    put_together(description, tables, Pages.lay_out(about, splits, sorted, sizes), packed)?
+}
+
+/// Reads a description as a reader would, which finds all that is wrong with the settings.
+priv fn check_description(description: Vec<u8>) -> rhumb_tile.Description fails { Unfit } {
+    try { rhumb_tile.Description.read(description)? } catch { rhumb_tile.Bad { why } => fail Unfit { why } }
+}
+
+/// Every piece of the map, zoom by zoom.
+priv fn all_pieces(about: rhumb_tile.Description, tiles: Tiles) -> Vec<rhumb_tile.Piece> {
+    let found: Vec<rhumb_tile.Piece> = []
+    let places = tiles.tops.clone()
+    let at: u64 = 0
+    while at < places.len() {
+        let place = places[at]
+        at += 1
+        found.append_copy(pieces_at(about, place))
+        if place.z == about.deepest { continue }
+        let some = tiles.below(place)
+        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
+    }
+    found
+}
+
+priv fn means(about: rhumb_tile.Description, streams: Vec<PieceStreams>, packed: Vec<PackedPiece>) -> Means {
+    let found = Means { landing: [], growth: [] }
+    for z in 0..about.max + 1 {
+        for grows in [false, true] {
+            let (count, sum): (u64, u64) = (0, 0)
+            for i in 0..streams.len() {
+                if streams[i].piece.place.z == z && streams[i].piece.grows == grows {
+                    count += 1
+                    sum += packed[i].drawing.len()
+                }
+            }
+            let mean = if count > 0 { (sum + count / 2) / count } else { 0 }
+            if grows { found.growth.push(mean) } else { found.landing.push(mean) }
+        }
+    }
+    found
+}
+
+priv fn put_together(description: Vec<u8>, tables: Vec<u8>, pages: Pages, packed: Vec<PackedPiece>) -> Vec<u8> fails { Unfit } {
+    fits(description.len() <= 1 << 20, "the description is larger than 1 MiB")?
+    fits(pages.order.len() == packed.len(), "a piece is not on any page")?
+    for length in pages.longest { fits(length <= 1 << 24, "a page is larger than 16 MiB; split at more zooms")? }
+    let (drawing, other): (u64, u64) = (0, 0)
+    for piece in packed {
+        drawing += piece.drawing.len()
+        other += piece.other.len()
+    }
+    let out: Vec<u8> = []
+    out.push_bytes(b"RHMB")
+    out.push(rhumb_tile.FORMAT)
+    for length in [description.len(), tables.len(), pages.root.len()] { push_bytes_of(mut out, length, 4) }
+    for length in [pages.rest.len(), drawing, other] { push_bytes_of(mut out, length.to_f64().to_bits(), 8) }
+    out.push_bytes(description)
+    out.push_bytes(tables)
+    out.push_bytes(pages.root)
+    out.push_bytes(pages.rest)
+    for n in pages.order { out.push_bytes(packed[n].drawing) }
+    for n in pages.order { out.push_bytes(packed[n].other) }
+    for n in pages.order { out.push_bytes(packed[n].speech) }
+    out
+}

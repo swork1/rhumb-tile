@@ -5,6 +5,7 @@ Package {
     caps: [.Env, .Fs, .Stdio]
     deps: [
         Dep { name: "rhumb-tile", caps: [] }
+        Dep { name: "rhumb-tile-writer", caps: [] }
         Dep { name: "zip", source: .Blood, caps: [] }
     ]
 }

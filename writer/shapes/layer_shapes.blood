@@ -11,6 +11,8 @@ pub struct WrittenShapes {
     /// What the tile says about the layer. Its name, version and properties are still to be filled in.
     pub head: rhumb_tile.Head,
     pub symbols: Symbols,
+    /// For each feature, the feature of the layer above that it goes on from.
+    pub parents: Vec<Option<u64>>,
 }
 
 pub struct ShapeWriter {
@@ -87,7 +89,7 @@ priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, head:
         head, out: Symbols.new(), kind: 0, length_class: 0, start_class: 9, path: 0, at: origin, sent: Map.new(),
     }
     for feature in shapes.features { w.feature(shapes, roles, feature)? }
-    WrittenShapes { head: w.head, symbols: w.out }
+    WrittenShapes { head: w.head, symbols: w.out, parents: Vec.filled(shapes.features.len(), .None) }
 }
 
 priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) fails { Unfit } {

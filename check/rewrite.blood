@@ -1,0 +1,32 @@
+/// Writes a sample again with the writer, to see that everything in it comes back once more.
+namespace check_samples
+
+/// A map with the same tiles. When `whole`, every zoom is stored whole; else it is cut up like the sample.
+pub fn rewrite(bytes: [u8], whole: bool) -> Vec<u8> fails { rhumb_tile.Bad, rhumb_tile_writer.Unfit } {
+    let map = rhumb_tile.Map.open(bytes)?
+    let settings = rhumb_tile_writer.Settings.whole(map.file.about.min, map.file.about.max)
+    if !whole {
+        settings.landing = map.file.about.landing.clone()
+        settings.fresh = map.file.about.fresh.clone()
+    }
+    settings.lanes = map.file.about.lanes
+    settings.languages = map.file.about.languages.clone()
+    let tiles: Vec<rhumb_tile.Tile> = []
+    let seen: Vec<u64> = []
+    for place in map.places(.Landing)? {
+        let .Some(number) = map.tile(place, .Landing)? else { continue }
+        let tile = rhumb_tile.Tile { place, layers: [] }
+        let lanes = map.lanes(number)
+        for i in 0..lanes.len() {
+            let .Some(part) = lanes[i].tile(place) else { continue }
+            for layer in part.layers {
+                tile.layers.push(layer.clone())
+                if seen.contains(layer.name) { continue }
+                seen.push(layer.name)
+                settings.lane_of.push(rhumb_tile_writer.LayerLane { layer: map.words.text(layer.name).to_owned(), lane: i })
+            }
+        }
+        tiles.push(tile)
+    }
+    rhumb_tile_writer.write_map(settings, map.words, move tiles)?
+}

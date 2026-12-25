@@ -1,0 +1,166 @@
+/// The pieces of a map, and their bytes (sections 3 and 4 of the spec).
+namespace rhumb_tile_writer
+
+/// A piece before it is packed.
+pub struct PieceStreams {
+    pub piece: rhumb_tile.Piece,
+    /// The tiles at its last zoom, when growth pieces build on them, by number.
+    base: Option<Vec<u64>>,
+    /// The number of the tile above, for a growth piece that has one.
+    made_from: Option<u64>,
+    lanes: Vec<LaneStreams>,
+}
+
+/// The bytes of a piece.
+pub struct PackedPiece {
+    pub drawing: Vec<u8>,
+    pub other: Vec<u8>,
+    /// All language parts, one after another.
+    pub speech: Vec<u8>,
+}
+
+/// All pieces that begin at a place, the landing piece first.
+pub fn pieces_at(about: rhumb_tile.Description, place: rhumb_tile.Place) -> Vec<rhumb_tile.Piece> {
+    let found: Vec<rhumb_tile.Piece> = []
+    if about.landing.contains(place.z) { found.push(rhumb_tile.Piece { place, grows: false }) }
+    if about.grows_at(place.z) { found.push(rhumb_tile.Piece { place, grows: true }) }
+    found
+}
+
+/// Gathers a place and, in a growth piece, all places below it in its band.
+pub fn PieceStreams.gather(about: rhumb_tile.Description, words: rhumb_tile.Words, tiles: Tiles, piece: rhumb_tile.Piece) -> PieceStreams fails { Unfit } {
+    let last = rhumb_tile.last_zoom(about, piece)
+    let places: Vec<rhumb_tile.Place> = [piece.place]
+    let at: u64 = 0
+    while at < places.len() {
+        let place = places[at]
+        at += 1
+        if place.z == last { continue }
+        let some = tiles.below(place)
+        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
+    }
+    let numbers: Vec<Option<u64>> = []
+    for place in places { numbers.push(tiles.at(place)) }
+    let languages = languages_in(tiles, numbers)
+    let made: Vec<LaneStreams> = []
+    for tiles_of in tiles.lanes {
+        let lane = LaneStreams.new(languages)
+        for i in 0..places.len() {
+            let tile: Option<view rhumb_tile.Tile> = .None
+            if numbers[i] is .Some(n) { tile = .Some(tiles_of[n]) }
+            let over: Option<view rhumb_tile.Tile> = .None
+            if piece.grows { if tiles.at(places[i].above(1)) is .Some(n) { over = .Some(tiles_of[n]) } }
+            let below: Option<u64> = if places[i].z < about.max { .Some(tiles.below(places[i])) } else { .None }
+            lane.place(words, tile, over, below)?
+        }
+        made.push(lane)
+    }
+    let base: Option<Vec<u64>> = .None
+    if about.grows_at(last + 1) {
+        let list: Vec<u64> = []
+        for i in 0..places.len() {
+            if places[i].z == last { if numbers[i] is .Some(n) { list.push(n) } }
+        }
+        base = .Some(list)
+    }
+    let made_from: Option<u64> = if piece.grows { tiles.at(piece.place.above(1)) } else { .None }
+    PieceStreams { piece, base, made_from, lanes: made }
+}
+
+/// The languages that any of these tiles use, going up.
+priv fn languages_in(tiles: Tiles, numbers: Vec<Option<u64>>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for lane in tiles.lanes {
+        for number in numbers {
+            let .Some(n) = number else { continue }
+            for layer in lane[n].layers {
+                for columns in layer.columns {
+                    if columns.source is .Language(language) {
+                        if columns.list.len() > 0 && !found.contains(language) { found.push(language) }
+                    }
+                }
+            }
+        }
+    }
+    found.sort()
+    found
+}
+
+pub fn PieceStreams.count(streams: PieceStreams, mut counts: Counts) {
+    for lane in streams.lanes {
+        counts.add(lane.shapes, .Shapes)
+        counts.add(lane.drawing.out, .Drawing)
+        counts.add(lane.other.out, .Other)
+        counts.add(lane.ids, .Other)
+        for each in lane.speech { counts.add(each.out, .Other) }
+    }
+}
+
+/// `ids` are the ids of all tiles, by number.
+pub fn PieceStreams.pack(streams: PieceStreams, learned: Learned, words: rhumb_tile.Words, languages: bool, ids: Vec<u32>) -> PackedPiece fails { Unfit } {
+    let drawing: Vec<u8> = []
+    if streams.base is .Some(list) {
+        push_varint(mut drawing, list.len())
+        for n in list { push_bytes_of(mut drawing, ids[n].to_u64(), 4) }
+    }
+    if streams.piece.grows { push_bytes_of(mut drawing, if streams.made_from is .Some(n) { ids[n].to_u64() } else { 0 }, 4) }
+    let (front, back): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
+    for lane in streams.lanes {
+        let names = lane.pack_names(words)
+        front.push(pack_lane(words, lane.drawing.texts, [
+            learned.pack_stream(lane.shapes, .Shapes), learned.pack_stream(lane.drawing.out, .Drawing),
+        ], names)?)
+        back.push(pack_lane(words, lane.other.texts, [
+            learned.pack_stream(lane.other.out, .Other), learned.pack_stream(lane.ids, .Other),
+        ], [])?)
+    }
+    push_lanes(mut drawing, front)
+    let sum = std.hash.crc32(drawing).to_u64()
+    let other: Vec<u8> = []
+    push_bytes_of(mut other, sum, 4)
+    let speech: Vec<u8> = []
+    if languages {
+        let used = streams.lanes[0].languages.view_of()
+        push_varint(mut other, used.len())
+        let last: u64 = 0
+        for i in 0..used.len() {
+            let parts: Vec<Vec<u8>> = []
+            for lane in streams.lanes {
+                parts.push(pack_lane(words, lane.speech[i].texts, [learned.pack_stream(lane.speech[i].out, .Other)], [])?)
+            }
+            let start = speech.len()
+            push_bytes_of(mut speech, sum, 4)
+            push_lanes(mut speech, parts)
+            fits(speech.len() - start <= rhumb_tile.HALF_MOST, "a language part is larger than 64 MiB")?
+            push_varint(mut other, used[i] - last)
+            push_varint(mut other, speech.len() - start)
+            last = used[i]
+        }
+    }
+    push_lanes(mut other, back)
+    fits(drawing.len() <= rhumb_tile.HALF_MOST && other.len() <= rhumb_tile.HALF_MOST, "half a piece is larger than 64 MiB")?
+    PackedPiece { drawing, other, speech }
+}
+
+/// The lengths of all lanes but the last, then the lanes.
+priv fn push_lanes(mut out: Vec<u8>, lanes: Vec<Vec<u8>>) {
+    for i in 0..lanes.len() - 1 { push_varint(mut out, lanes[i].len()) }
+    for lane in lanes { out.push_bytes(lane) }
+}
+
+/// A lane: the lengths of its texts, the heads of its streams, `names`, the texts, and the streams.
+priv fn pack_lane(words: rhumb_tile.Words, texts: Vec<rhumb_tile.Cell>, streams: Vec<Packed>, names: Vec<u8>) -> Vec<u8> fails { Unfit } {
+    let plain: Vec<u8> = []
+    for cell in texts { push_json(mut plain, cell, words)? }
+    fits(plain.len() <= rhumb_tile.TEXT_BYTES_MOST, "a piece has more than 64 MiB of text")?
+    let out: Vec<u8> = []
+    push_varint(mut out, plain.len())
+    let small = if plain.len() > 0 { std.compress.deflate.deflate_level(plain, 9) } else { [] }
+    let packs = small.len() < plain.len()
+    if plain.len() > 0 { push_varint(mut out, if packs { small.len() } else { 0 }) }
+    for each in streams { out.push_bytes(each.head) }
+    out.push_bytes(names)
+    out.push_bytes(if packs { small } else { plain })
+    for each in streams { out.push_bytes(each.body) }
+    out
+}

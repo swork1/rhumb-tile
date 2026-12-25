@@ -6,7 +6,7 @@ pub struct ColumnsAbove {
     /// The layer above, when this layer grows.
     pub layer: Option<view rhumb_tile.Layer>,
     /// For each feature, the feature above that it goes on from.
-    pub parents: Vec<Option<u64>>,
+    pub parents: view Vec<Option<u64>>,
     /// The texts of the tile above; see [[texts_above]].
     pub texts: view Map<u64, u64>,
 }

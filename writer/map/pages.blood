@@ -1,0 +1,105 @@
+/// The pages, which say where every piece is (section 2 of the spec).
+namespace rhumb_tile_writer
+
+/// A viewer asks for this much first, and pages should not be larger.
+const FIRST: u64 = 16384
+
+pub struct Pages {
+    pub root: Vec<u8>,
+    /// All other pages, one after another.
+    pub rest: Vec<u8>,
+    /// The number of every piece, in the order they come in the file.
+    pub order: Vec<u64>,
+    /// How long the longest page is that starts at each zoom.
+    longest: Vec<u64>,
+}
+
+/// How long the parts of every piece are, by [[rhumb_tile.Piece.key]].
+pub struct Sizes {
+    pub numbers: std.BTreeMap<u64, u64>,
+    pub list: Vec<[u64; 3]>,
+    /// How many parts a piece has: 2, or 3 in a map with languages.
+    pub kinds: u64,
+}
+
+priv struct PageMaker {
+    /// Where the next drawing half, other half and language parts start.
+    at: [u64; 3],
+    out: Pages,
+}
+
+pub fn Pages.lay_out(about: rhumb_tile.Description, splits: Vec<u64>, tiles: Tiles, sizes: Sizes) -> Pages {
+    let maker = PageMaker { at: [0; 3], out: Pages { root: [], rest: [], order: [], longest: Vec.filled(rhumb_tile.ZOOM_MOST + 1, 0) } }
+    let root = maker.page(about, splits, tiles, sizes, tiles.tops, about.min)
+    maker.out.root = root
+    maker.out
+}
+
+/// Makes a page and all pages below it, which go to `rest`.
+priv fn PageMaker.page(
+    mut maker: PageMaker, about: rhumb_tile.Description, splits: Vec<u64>, tiles: Tiles, sizes: Sizes, tops: Vec<rhumb_tile.Place>, zoom: u64,
+) -> Vec<u8> {
+    let last = about.deepest
+    for split in splits { if split > zoom { last = std.num.min(last, split - 1) } }
+    let page: Vec<u8> = []
+    for i in 0..sizes.kinds { push_varint(mut page, maker.at[i]) }
+    push_varint(mut page, tops.len())
+    let under: Vec<rhumb_tile.Place> = []
+    for top in tops {
+        push_varint(mut page, top.x)
+        push_varint(mut page, top.y)
+        maker.walk(mut page, mut under, about, last, tiles, sizes, top)
+    }
+    let below: Vec<Vec<u8>> = []
+    for place in under { below.push(maker.page(about, splits, tiles, sizes, [place], place.z)) }
+    push_varint(mut page, maker.out.rest.len())
+    for each in below {
+        push_varint(mut page, each.len())
+        maker.out.rest.push_bytes(each)
+    }
+    maker.out.longest[zoom] = std.num.max(maker.out.longest[zoom], page.len())
+    page
+}
+
+priv fn PageMaker.walk(
+    mut maker: PageMaker, mut page: Vec<u8>, mut under: Vec<rhumb_tile.Place>, about: rhumb_tile.Description, last: u64, tiles: Tiles, sizes: Sizes, place: rhumb_tile.Place,
+) {
+    for piece in pieces_at(about, place) {
+        let .Some(number) = sizes.numbers.get_cloned(piece.key()) else { continue }
+        for i in 0..sizes.kinds {
+            push_varint(mut page, sizes.list[number][i])
+            maker.at[i] += sizes.list[number][i]
+        }
+        maker.out.order.push(number)
+    }
+    if place.z == about.deepest { return }
+    let some = tiles.below(place)
+    push_varint(mut page, some)
+    for q in 0..4 {
+        if some >> q & 1 == 0 { continue }
+        if place.z < last { maker.walk(mut page, mut under, about, last, tiles, sizes, place.below(q)) } else { under.push(place.below(q)) }
+    }
+}
+
+/// Picks the zooms to split at, as few as the sizes allow. `before` is how long everything before the root page is.
+pub fn best_splits(about: rhumb_tile.Description, tiles: Tiles, sizes: Sizes, before: u64) -> Vec<u64> {
+    let splits: Vec<u64> = []
+    let from = about.min
+    let room = if before < FIRST { FIRST - before } else { 0 }
+    while from < about.deepest {
+        if Pages.lay_out(about, splits, tiles, sizes).longest[from] <= room { return splits }
+        let next = from + 1
+        for i in 0..about.deepest - from {
+            let trial = splits.clone()
+            trial.push(about.deepest - i)
+            if Pages.lay_out(about, trial, tiles, sizes).longest[from] <= room {
+                next = about.deepest - i
+                break
+            }
+        }
+        splits.push(next)
+        from = next
+        room = FIRST
+    }
+    splits
+}

@@ -72,9 +72,25 @@ fn one_trail() -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
 | `lanes`, `lane_of` | Which layers can be read side by side. Without them there is one lane. |
 | `languages` | The languages that are stored on their own. |
 | `tables_id` | On at first. A map on a server needs it. |
+| `before` | For an update: the file of the version before. See [update a map](#update-a-map). |
 | `name`, `credit` | Shown to people. |
+
+## Update a map
+
+When only the things on the map change, give the writer the version that viewers have now:
+
+```blood
+fn update(move old: Vec<u8>, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile.Tile>) -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
+    let settings = rhumb_tile_writer.Settings.whole(0, 14)
+    settings.before = .Some(old)
+    rhumb_tile_writer.write_map(settings, words, tiles)?
+}
+```
+
+- The writer keeps the old [tables](../SPEC.md#the-tables-id), so every piece where nothing changed stays the same, byte for byte. Viewers download only the others. The old file must be of the same format number.
+- Keep the other settings as they were. Other zooms, lanes or languages give the map another tables id, and viewers download it all again.
+- After big changes the old tables fit less well, and pieces get larger. Leave `before` out once to learn new ones.
 
 ## What the writer does not do yet
 
 - **Large maps:** all tiles and the finished file must fit in memory.
-- **Updates:** it learns new tables for every map. When they come out different, all pieces change, so viewers download them all again. The spec says how a writer can [keep the tables](../SPEC.md#the-tables-id).

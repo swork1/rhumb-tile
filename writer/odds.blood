@@ -29,6 +29,16 @@ pub fn Odds.new(move odds: Vec<u64>) -> Odds {
     Odds { odds, starts, prices }
 }
 
+/// The odds from the slots of a reader.
+pub fn Odds.from(slots: Vec<u32>) -> Odds fails { Unfit } {
+    let odds: Vec<u64> = Vec.filled(slots.len() / rhumb_tile.SLOTS * 256, 0)
+    for i in 0..slots.len() {
+        odds[i / rhumb_tile.SLOTS * 256 + (slots[i] & 255).to_u64()] = (slots[i] >> 8 & 4095).to_u64()
+    }
+    for table in 0..odds.len() / 256 { fits(odds[table * 256 + RARE] > 0, "a table of the version before has no odds for symbol 255")? }
+    Odds.new(move odds)
+}
+
 pub fn Odds.tables(o: Odds) -> u64 { o.odds.len() / 256 }
 
 priv fn bits_for(odds: u64) -> f64 { rhumb_tile.SLOTS.to_f64().log2() - odds.to_f64().log2() }

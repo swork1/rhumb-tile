@@ -20,6 +20,9 @@ pub struct Settings {
     pub lane_of: Vec<LayerLane> = [],
     /// The languages that are stored on their own. A property says which one it is in; see [[rhumb_tile.Source]].
     pub languages: Vec<str> = [],
+    /// The file of the version before this one, or its start with the tables. The writer keeps its tables, so that
+    /// pieces where nothing changed stay the same, byte for byte.
+    pub before: Option<Vec<u8>> = .None,
     /// Gives the map a tables id, which it needs to be on a server.
     pub tables_id: bool = true,
     pub name: Option<str> = .None,

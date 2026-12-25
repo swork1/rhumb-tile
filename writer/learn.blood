@@ -42,6 +42,16 @@ pub fn Learned.of(counts: Counts) -> Learned {
     Learned { shapes: best_group(rows_of(counts.shapes)), properties: best_group(rows_of(counts.properties)) }
 }
 
+/// The tables that a map has already. They can hold any symbol only if each has odds for a rare one.
+pub fn Learned.from(tables: rhumb_tile.Tables) -> Learned fails { Unfit } {
+    let properties: Vec<u8> = tables.drawing_uses.clone()
+    properties.push_bytes(tables.other_uses)
+    Learned {
+        shapes: Group { odds: Odds.from(tables.shapes)?, uses: tables.shape_uses.clone() },
+        properties: Group { odds: Odds.from(tables.properties)?, uses: properties },
+    }
+}
+
 pub fn Learned.group(learned: Learned, kind: Kind) -> view Group {
     if kind == .Shapes { learned.shapes } else { learned.properties }
 }

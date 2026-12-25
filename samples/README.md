@@ -10,7 +10,7 @@ Each map file has its right answers next to it. A reader is right when every til
 | `rare.rhumb` | Everything that hardly ever happens: open rings, far-away points, shapes that cross themselves, 36 holes, odd numbers, huge ids, places without a tile. | `rare.json` |
 | `trails.rhumb` | Real trails in a national forest, zoom 10 to 14. | `trails-mvt.zip` |
 | `streets.rhumb` | A small desert town from OpenStreetMap, zoom 12 to 14. Names in 63 more languages. | `streets-mvt.zip` |
-| `broken/` | Files that a reader must refuse. The name says what is wrong. | |
+| `broken/` | Files that a reader must refuse. The name says what is wrong. Where it is found by changing bits, the name begins with the part that was changed. | |
 
 The zip files hold the tiles these maps were made from, as Mapbox Vector Tiles named `z-x-y.mvt`. The `streets` files are OpenStreetMap data under the Open Database License, not MIT. See [CREDITS.md](../CREDITS.md).
 
@@ -28,3 +28,11 @@ One object: place (`z-x-y`) to a list of layers. A feature has:
 The order of layers and properties does not matter. The order of features, parts and points does. Compare `true` and `1` as different, and `0` and `-0` too. Places that are missing have no tile.
 
 The MVT answers have no `fill`. There the triangles must add up to the size of the outlines less their holes.
+
+## Making them again
+
+The right answers come first: the writer makes every map from them, and the broken files from `tiny`, `pair`, and one more small tile with areas. The checks fail when a file here is not exactly what the writer makes. After a change to the writer, run `scripts/check.sh` once to build the program, then:
+
+```
+.cache/bin/check-samples --make samples
+```

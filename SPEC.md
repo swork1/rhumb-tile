@@ -676,14 +676,14 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 
 ## Appendix B: a small file, byte by byte
 
-[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 297 bytes. Bytes are written in hexadecimal.
+[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 298 bytes. Bytes are written in hexadecimal.
 
 | At | Bytes | What |
 | --- | --- | --- |
 | 0 | `52 48 4d 42` | `RHMB` |
 | 4 | `0c` | Format number 12 |
 | 5 | `62 00 00 00` | The description has 98 bytes |
-| 9 | `3f 00 00 00` | The tables have 63 bytes |
+| 9 | `40 00 00 00` | The tables have 64 bytes |
 | 13 | `08 00 00 00` | The root page has 8 bytes |
 | 17 | 8 × `00` | There are no other pages |
 | 25 | `00 00 00 00 00 80 50 40` | All drawing halves together: 66 bytes, as `f64` |
@@ -691,30 +691,30 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 | 41 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[66],"g":[0]}}` |
 | **139** | | **The tables** |
 | 139 | `f8 11` | They have 2,296 bytes before packing |
-| 141 | 61 bytes | The packed tables, see below |
-| **202** | | **The root page** |
-| 202 | `00 00` | Both kinds of halves start at 0 |
-| 204 | `01 00 00` | One top place: x 0, y 0 |
-| 207 | `42 15` | Its landing piece: 66 and 21 bytes. No piece begins further in, so nothing follows about places below |
-| 209 | `00` | Pages below would start at 0; there are none |
-| **210** | | **The drawing half** |
-| 210 | `1b 1a` | Texts: 27 bytes, packed into 26 |
-| 212 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
-| 216 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
-| 220 | `01` | One layer name: |
-| 221 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
-| 228 | `80 20` | Extent 4,096 |
-| 230 | `02` | Version 2 |
-| 231 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
-| 257 | `bc ca 00 04 fa f0` | Shapes stream |
-| 263 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
-| **276** | | **The other half** |
-| 276 | `d2 be 26 6b` | The CRC-32 of the drawing half, as `u32` |
-| 280 | `00` | No texts |
-| 281 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
-| 285 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
-| 289 | `2c c0 02 00` | Other properties stream |
-| 293 | `58 3c d3 02` | Ids stream |
+| 141 | 62 bytes | The packed tables, see below |
+| **203** | | **The root page** |
+| 203 | `00 00` | Both kinds of halves start at 0 |
+| 205 | `01 00 00` | One top place: x 0, y 0 |
+| 208 | `42 15` | Its landing piece: 66 and 21 bytes. No piece begins further in, so nothing follows about places below |
+| 210 | `00` | Pages below would start at 0; there are none |
+| **211** | | **The drawing half** |
+| 211 | `1b 1a` | Texts: 27 bytes, packed into 26 |
+| 213 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
+| 217 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
+| 221 | `01` | One layer name: |
+| 222 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
+| 229 | `80 20` | Extent 4,096 |
+| 231 | `02` | Version 2 |
+| 232 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
+| 258 | `bc ca 00 04 fa f0` | Shapes stream |
+| 264 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
+| **277** | | **The other half** |
+| 277 | `d2 be 26 6b` | The CRC-32 of the drawing half, as `u32` |
+| 281 | `00` | No texts |
+| 282 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
+| 286 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
+| 290 | `2c c0 02 00` | Other properties stream |
+| 294 | `58 3c d3 02` | Ids stream |
 
 The tables: one for shapes, and one for properties and ids. So every context uses table 0. The odds that are not 0:
 

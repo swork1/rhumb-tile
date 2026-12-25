@@ -33,6 +33,6 @@ test "a vector tile gives its layers" {
 }
 
 test "a broken map is refused" {
-    assert is_refused(b"")
-    assert is_refused(b"RHMB")
+    assert refusal(b"") is .Some(_)
+    assert refusal(b"RHMB") is .Some(_)
 }

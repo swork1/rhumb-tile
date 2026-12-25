@@ -1,0 +1,137 @@
+/// Files whose parts do not belong together, from the sample with two zooms and two languages.
+namespace check_samples
+
+/// The bytes of a piece.
+struct PieceBytes {
+    drawing: Vec<u8>,
+    other: Vec<u8>,
+    speech: Vec<u8>,
+}
+
+/// The sample `pair`, piece by piece: a landing piece, and two growth pieces of which the second has no languages.
+pub struct Pair {
+    file: FileParts,
+    landing: PieceBytes,
+    first: PieceBytes,
+    second: PieceBytes,
+}
+
+fn Pair.of(bytes: Vec<u8>) -> Pair fails { rhumb_tile.Bad } {
+    let file = rhumb_tile.MapFile.open(bytes)?
+    let found: Vec<PieceBytes> = []
+    for piece in [
+        rhumb_tile.Piece { place: rhumb_tile.Place { z: 0, x: 0, y: 0 }, grows: false },
+        rhumb_tile.Piece { place: rhumb_tile.Place { z: 1, x: 0, y: 0 }, grows: true },
+        rhumb_tile.Piece { place: rhumb_tile.Place { z: 1, x: 1, y: 1 }, grows: true },
+    ] {
+        let at = file.find(piece)? ?? fail rhumb_tile.Bad { why: "no such piece" }
+        found.push(PieceBytes { drawing: file.part(at.drawing).to_vec(), other: file.part(at.other).to_vec(), speech: file.part(at.speech).to_vec() })
+    }
+    let pair = Pair { file: FileParts.of(bytes), landing: found[0].clone(), first: found[1].clone(), second: found[2].clone() }
+    rhumb_tile.need(pair.bytes() == bytes, "taking the pair apart changes it")?
+    rhumb_tile.need(pair.landing.other[4] == 2 && pair.first.other[4] == 2 && pair.second.speech.len() == 0, "the pair has other languages")?
+    pair
+}
+
+/// The file, with a page that fits its pieces.
+fn Pair.bytes(p: Pair) -> Vec<u8> { p.bytes_with(p.first.speech.len()) }
+
+/// `speech` is what the page says about the length of the language parts of the first growth piece.
+priv fn Pair.bytes_with(p: Pair, speech: u64) -> Vec<u8> {
+    let (a, b, c) = (p.landing.clone(), p.first.clone(), p.second.clone())
+    let page = varints([
+        0, 0, 0, 1, 0, 0, a.drawing.len(), a.other.len(), a.speech.len(), 9,
+        b.drawing.len(), b.other.len(), speech, c.drawing.len(), c.other.len(), c.speech.len(), 0,
+    ])
+    let file = p.file.clone()
+    file.change(ROOT, page)
+    file.change(DRAWING, joined([a.drawing, b.drawing, c.drawing]))
+    file.change(OTHER, joined([a.other, b.other, c.other]))
+    file.change(SPEECH, joined([a.speech, b.speech, c.speech]))
+    file.bytes()
+}
+
+fn Pair.with_landing(p: Pair, piece: PieceBytes) -> Vec<u8> {
+    Pair { file: p.file.clone(), landing: piece.clone(), first: p.first.clone(), second: p.second.clone() }.bytes()
+}
+
+fn Pair.with_first(p: Pair, piece: PieceBytes) -> Vec<u8> {
+    Pair { file: p.file.clone(), landing: p.landing.clone(), first: piece.clone(), second: p.second.clone() }.bytes()
+}
+
+/// The check sum that the other parts of a piece begin with.
+pub fn sum_of(drawing: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    rhumb_tile_writer.push_bytes_of(mut out, std.hash.crc32(drawing).to_u64(), 4)
+    out
+}
+
+/// The piece with another drawing half, and with the check sum of that one in all its other parts.
+fn PieceBytes.redrawn(p: PieceBytes, move drawing: Vec<u8>) -> PieceBytes {
+    let sum = sum_of(drawing)
+    // The length of the first language part is the third number after the check sum.
+    let cut = p.other[6].to_u64()
+    let speech = joined([sum.clone(), p.speech.view_of()[4..cut].to_vec(), sum.clone(), p.speech.view_of()[cut + 4..].to_vec()])
+    PieceBytes { drawing, other: joined([sum, p.other.view_of()[4..].to_vec()]), speech }
+}
+
+/// The piece with another list of its language parts: how many, then for each its number and length.
+priv fn PieceBytes.listing(p: PieceBytes, list: Vec<u64>) -> PieceBytes {
+    let other = joined([p.other.view_of()[..4].to_vec(), varints(list), p.other.view_of()[9..].to_vec()])
+    PieceBytes { drawing: p.drawing.clone(), other, speech: p.speech.clone() }
+}
+
+pub fn BrokenFiles.add_pairs(mut files: BrokenFiles, bytes: Vec<u8>) fails { rhumb_tile.Bad } {
+    let pair = Pair.of(bytes)?
+    files.add_versions(pair)
+    files.add_language_lists(pair)
+    files.add("languages-left-out", pair.file.saying("languages", .None))
+    let many: str = "[\"x0\""
+    for i in 1..257 { many.push(",\"x$i\"") }
+    many.push("]")
+    let long: str = "e"
+    for _ in 0..35 { long.push("e") }
+    for (name, list) in [
+        ("languages-with-one-twice", "[\"es\",\"es\"]"), ("language-code-with-a-slash", "[\"de\",\"e/s\"]"), ("language-code-empty", "[\"de\",\"\"]"),
+        ("language-code-too-long", "[\"de\",\"$long\"]"), ("languages-too-many", many),
+    ] {
+        files.add(name, pair.file.saying("languages", .Some(list.clone())))
+    }
+}
+
+/// Parts of two versions of a map.
+priv fn BrokenFiles.add_versions(mut files: BrokenFiles, pair: Pair) {
+    let grown = pair.first.clone()
+    grown.other[0] ^= 1
+    files.add("other-half-of-another-version", pair.with_first(grown))
+    grown = pair.first.clone()
+    grown.speech[0] ^= 1
+    files.add("language-of-another-version", pair.with_first(grown))
+    // A growth piece begins with the id of the tile above.
+    let drawing = pair.first.drawing.clone()
+    files.add("made-from-another-tile-above", pair.with_first(pair.first.redrawn(flipped(drawing, 0, 1))))
+    let none = joined([[0, 0, 0, 0], drawing.view_of()[4..].to_vec()])
+    files.add("made-from-no-tile-above", pair.with_first(pair.first.redrawn(none.clone())))
+    // The landing piece begins with the number of its tiles, 1, and their ids.
+    let landing = pair.landing.drawing.clone()
+    let after = landing.view_of()[5..].to_vec()
+    files.add("no-tile-ids", pair.with_landing(pair.landing.redrawn(joined([[0], after.clone()]))))
+    files.add("more-tile-ids-than-tiles", pair.with_landing(pair.landing.redrawn(joined([[2], landing.view_of()[1..5].to_vec(), landing.view_of()[1..].to_vec()]))))
+    let zero = pair.landing.redrawn(joined([[1, 0, 0, 0, 0], after]))
+    files.add("tile-id-0", Pair { file: pair.file.clone(), landing: zero, first: pair.first.redrawn(none), second: pair.second.clone() }.bytes())
+}
+
+priv fn BrokenFiles.add_language_lists(mut files: BrokenFiles, pair: Pair) {
+    let (de, es) = (pair.landing.other[6].to_u64(), pair.landing.other[8].to_u64())
+    let lists: Vec<(str, Vec<u64>)> = [
+        ("language-not-in-the-list", [2, 0, de, 2, es]), ("language-twice-in-a-piece", [2, 0, de, 0, es]),
+        ("language-part-of-0-bytes", [2, 0, de + es, 1, 0]), ("language-lengths-too-short", [2, 0, de, 1, es - 1]),
+        ("more-languages-than-the-map-has", [3, 0, de, 1, es, 1, 1]),
+    ]
+    for (name, list) in lists { files.add(name, pair.with_landing(pair.landing.listing(list))) }
+    files.add("language-parts-past-the-end", pair.bytes_with(pair.first.speech.len() + pair.second.speech.len() + 1))
+    let twice = pair.landing.listing([2, 0, es, 1, es])
+    let spanish = twice.speech.view_of()[de..].to_vec()
+    twice.speech = joined([spanish.clone(), spanish])
+    files.add("property-in-two-languages", pair.with_landing(twice))
+}

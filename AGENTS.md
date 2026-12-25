@@ -1,6 +1,6 @@
 # Rhumb Tile
 
-A vector map format, now at draft 0.12: the spec, sample files, and a reader that is checked against them. The writer is being built, step by step. Language: [Blood](https://blood-lang.org/).
+A vector map format, now at draft 0.12: the spec, sample files, and a reader and a writer that are checked against them. Language: [Blood](https://blood-lang.org/).
 
 ## Route
 
@@ -8,8 +8,8 @@ Read only what the task needs.
 
 - **The format:** [SPEC.md](SPEC.md). [README.md](README.md) explains it with pictures.
 - **Samples:** [samples/README.md](samples/README.md) says what each file tests.
-- **The reader:** the library in `reader/` follows the spec. `check/` is the program that compares every sample with its right answers.
-- **The writer:** the library in `writer/`. Its tests read back what it wrote with the reader.
+- **The reader:** the library in `reader/` follows the spec. `check/` is the program that makes the samples and compares them with their right answers.
+- **The writer:** the library in `writer/`: `write_map` turns finished tiles into the bytes of a map file. It does not read or save files.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.
@@ -43,7 +43,7 @@ Read only what the task needs.
 ## Rules
 
 - **The spec leads.** A change to the bytes changes the spec, the sample files, and the format number in the same pull request. The format number is the draft number: 12 for draft 0.12.
-- **Do not edit the samples by hand.** They come from a writer that is not in this repository yet. Until it is, change them or the bytes of the format only when the maintainer says so. Fixes to wording, the reader, and the checks are fine.
+- **Do not edit the samples by hand.** `check-samples --make samples` writes them again; see [samples/README.md](samples/README.md). When the writer packs something differently, make them again in the same pull request, and bring appendix B of the spec up to date. Change the format itself only when the maintainer says so.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.
 - Measure before optimizing, and keep only changes that measure faster.

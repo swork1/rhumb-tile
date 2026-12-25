@@ -1,16 +1,24 @@
-/// Checks the reader against all samples: `check-samples FOLDER [NAME ...]`.
+/// Checks the reader and the writer against all samples: `check-samples FOLDER`.
+/// `check-samples --make FOLDER` makes the samples and the broken files again from the right answers.
 namespace check_samples
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() == 0 {
-            std.sys.Stdio.eprintln("usage: check-samples FOLDER [NAME ...]")
+        let make = args.len() > 0 && args[0] == "--make"
+        if args.len() != (if make { 2 } else { 1 }) {
+            std.sys.Stdio.eprintln("usage: check-samples [--make] FOLDER")
             return 2
         }
-        try { if check_all(args[0], args.view_of()[1..])? { 0 } else { 1 } } catch {
+        let folder = args[args.len() - 1].clone()
+        try { 
+            if make { make_all(folder)? }
+            if check_all(folder)? { 0 } else { 1 }
+         } catch {
             std.sys.IoError { kind, path, .. } => stopped("$path: ${kind.message()}")
             BadAnswer { why } => stopped(why)
+            rhumb_tile.Bad { why } => stopped(why)
+            rhumb_tile_writer.Unfit { why } => stopped(why)
             e => stopped("cannot read a zip file: $e")
         }
     }
@@ -21,28 +29,37 @@ priv fn stopped(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-/// Whether everything is right. Without names, this checks every sample and that every broken file is refused.
-priv fn check_all(folder: str, names: [str]) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadAnswer, zip.Error } {
-    let good = true
-    let samples: Vec<str> = []
-    for name in names { samples.push(name.clone()) }
-    if names.len() == 0 { samples = maps_in(folder)? }
-    for name in samples {
+/// Writes every sample and every broken file again.
+priv fn make_all(folder: str) needs { std.sys.Fs } fails { std.sys.IoError, BadAnswer, zip.Error, rhumb_tile.Bad, rhumb_tile_writer.Unfit } {
+    let made: Vec<Vec<u8>> = []
+    for name in SAMPLES {
+        let bytes = make_sample(name, answers(folder, name)?)?
+        std.sys.Fs.write("$folder/$name.rhumb", bytes)?
+        made.push(bytes)
+    }
+    for name in maps_in("$folder/broken")? { std.sys.Fs.remove("$folder/broken/$name.rhumb")? }
+    for file in make_broken(made[0].clone(), made[1].clone())?.list { std.sys.Fs.write("$folder/broken/${file.name}.rhumb", file.bytes)? }
+}
+
+/// Whether every sample is right and every broken file is refused, and all are just what `--make` would write.
+priv fn check_all(folder: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadAnswer, zip.Error, rhumb_tile.Bad, rhumb_tile_writer.Unfit } {
+    let good = maps_in(folder)?.len() == SAMPLES.len()
+    let files: Vec<Vec<u8>> = []
+    for name in SAMPLES {
         let right = answers(folder, name)?
         let bytes = std.sys.Fs.read("$folder/$name.rhumb")?
         let found = try { check_sample(bytes, right)? } catch {
             rhumb_tile.Bad { why } => Found { good: false, says: "refused: $why" }
         }
+        if found.good && bytes != make_sample(name, right)? { found = Found { good: false, says: "not what the writer makes now; see samples/README.md" } }
         good = good && found.good
         std.sys.Stdio.write_out("${padded(name)} ${found.says}\n")?
-        for whole in [false, true] {
-            let again = check_rewritten(bytes, right, whole)
-            good = good && again.good
-            std.sys.Stdio.write_out("${padded("")} ${again.says}\n")?
-        }
+        let again = check_rewritten(bytes, right)
+        good = good && again.good
+        std.sys.Stdio.write_out("${padded("")} ${again.says}\n")?
+        files.push(bytes)
     }
-    if names.len() == 0 { good = check_broken("$folder/broken")? && good }
-    good
+    check_broken("$folder/broken", make_broken(files[0].clone(), files[1].clone())?)? && good
 }
 
 /// The names of the maps right in a folder, sorted.
@@ -102,10 +119,10 @@ priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile
 }
 
 /// Writes a sample again, and checks what comes out like the sample itself.
-priv fn check_rewritten(bytes: [u8], right: RightTiles, whole: bool) -> Found {
-    let what: str = if whole { "every zoom whole" } else { "written again" }
+priv fn check_rewritten(bytes: [u8], right: RightTiles) -> Found {
+    let what = "every zoom whole"
     try {
-        let again = rewrite(bytes, whole)?
+        let again = rewrite(bytes)?
         let found = check_sample(again, right)?
         if !found.good { return Found { good: false, says: "$what: ${found.says}" } }
         Found { good: true, says: "$what: the same, in ${again.len()} bytes instead of ${bytes.len()}" }
@@ -115,22 +132,29 @@ priv fn check_rewritten(bytes: [u8], right: RightTiles, whole: bool) -> Found {
     }
 }
 
-/// Every broken file must be refused, and nothing else may happen.
-priv fn check_broken(folder: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+/// Every broken file must be refused, and nothing else may happen. The files must be the ones that `--make` writes.
+priv fn check_broken(folder: str, right: BrokenFiles) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let names = maps_in(folder)?
-    let missed: str = ""
-    let count: u64 = 0
+    let (missed, other): (str, str) = ("", "")
     for name in names {
         let bytes = std.sys.Fs.read("$folder/$name.rhumb")?
-        if is_refused(bytes) { count += 1 } else { missed.push(" $name") }
+        if refusal(bytes) is .None { missed.push(" $name") }
+        if !right.list.any({ f => f.name == name && f.bytes == bytes }) { other.push(" $name") }
     }
-    let said: str = if missed == "" { "" } else { "; NOT refused:$missed" }
-    std.sys.Stdio.write_out("${padded("broken")} $count refused$said\n")?
-    missed == ""
+    if missed != "" { std.sys.Stdio.write_out("${padded("broken")} NOT refused:$missed\n")? }
+    if other != "" { std.sys.Stdio.write_out("${padded("broken")} not what is made now:$other\n")? }
+    let good = missed == "" && other == "" && names.len() == right.list.len()
+    std.sys.Stdio.write_out("${padded("broken")} ${names.len()} files, ${if good { "all refused" } else { "NOT all right" }}\n")?
+    good
 }
 
-/// Reads every tile of a map, both ways, and tells whether the reader refused any of it.
-pub fn is_refused(bytes: [u8]) -> bool { (try read_everything(bytes)).ok() is .None }
+/// Why the reader refuses a map when it reads every tile, both ways.
+pub fn refusal(bytes: [u8]) -> Option<str> {
+    try {
+        read_everything(bytes)?
+        .None
+    } catch { rhumb_tile.Bad { why } => .Some(why) }
+}
 
 priv fn read_everything(bytes: [u8]) fails { rhumb_tile.Bad } {
     let map = rhumb_tile.Map.open(bytes)?

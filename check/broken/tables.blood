@@ -1,0 +1,85 @@
+/// Broken tables of odds: unpacked, changed, and packed again.
+namespace check_samples
+
+/// The tables of the smallest sample. It has one for each kind of stream.
+priv struct RawTables {
+    shapes: Vec<u64>,
+    shape_uses: Vec<u8>,
+    facts: Vec<u64>,
+    /// Which table each context uses: in the drawing half, then in the other half.
+    uses: Vec<u8>,
+}
+
+priv fn RawTables.of(raw: Vec<u8>) -> RawTables fails { rhumb_tile.Bad } {
+    let b = rhumb_tile.Bytes.new(raw)
+    let (shapes, facts): (Vec<u64>, Vec<u64>) = ([], [])
+    rhumb_tile.need(b.u8()? == 1, "more than one table for shapes")?
+    for _ in 0..256 { shapes.push(b.varint()?) }
+    let shape_uses = b.take(rhumb_tile.SHAPE_CONTEXTS)?.to_vec()
+    rhumb_tile.need(b.u8()? == 1, "more than one table for properties")?
+    for _ in 0..256 { facts.push(b.varint()?) }
+    RawTables { shapes, shape_uses, facts, uses: b.take(2 * rhumb_tile.PROPERTY_CONTEXTS)?.to_vec() }
+}
+
+priv fn RawTables.bytes(t: RawTables) -> Vec<u8> {
+    joined([listed(t.shapes), t.shape_uses.clone(), listed(t.facts), t.uses.clone()])
+}
+
+/// How many tables there are, and the tables. An empty list stands for none.
+priv fn listed(table: Vec<u64>) -> Vec<u8> { if table.len() == 0 { [0] } else { joined([[1], varints(table)]) } }
+
+/// Packs tables, saying that they have `length` bytes.
+priv fn packed(raw: Vec<u8>, length: u64) -> Vec<u8> { joined([varints([length]), std.compress.deflate.deflate_level(raw, 9)]) }
+
+pub fn BrokenFiles.add_tables(mut files: BrokenFiles, good: FileParts) fails { rhumb_tile.Bad } {
+    let b = rhumb_tile.Bytes.new(good.parts[TABLES])
+    let size = b.varint()?
+    let options = std.compress.deflate.Options { max_out: size, max_blocks: 100 }
+    let raw = (try std.compress.deflate.inflate(b.take(b.left())?, options)).ok() ?? fail rhumb_tile.Bad { why: "tables do not unpack" }
+    let whole = good.parts[TABLES].clone()
+    files.add("tables-missing", good.with(TABLES, []))
+    for (name, bytes) in [
+        ("tables-cut-off", whole.view_of()[..whole.len() - 3].to_vec()),
+        ("tables-do-not-unpack", joined([varints([size]), Vec.filled(20, 255)])),
+        ("tables-unpack-to-more", packed(raw, raw.len() - 1)), ("tables-unpack-to-less", packed(raw, raw.len() + 1)),
+        ("tables-unpack-to-far-too-much", packed(Vec.filled(1 << 21, 0), 1 << 21)), ("tables-length-far-too-large", packed(raw, 1 << 50)),
+        ("tables-with-bytes-after-them", joined([whole, [0]])),
+        ("tables-go-on", packed(joined([raw.clone(), [0]]), raw.len() + 1)),
+        ("tables-end-early", packed(raw.view_of()[..raw.len() - 1].to_vec(), raw.len() - 1)),
+    ] {
+        files.add(name, good.with(TABLES, bytes))
+    }
+    let last = rhumb_tile.SHAPE_CONTEXTS - 1
+    let middle = rhumb_tile.PROPERTY_CONTEXTS - 1
+    let tables = RawTables.of(raw)?
+    rhumb_tile.need(tables.bytes() == raw, "taking tables apart changes them")?
+    let t = tables.clone()
+    t.shapes = []
+    files.add_odds(good, "no-shape-tables", t)
+    t = tables.clone()
+    t.facts = []
+    files.add_odds(good, "no-property-tables", t)
+    t = tables.clone()
+    t.shapes[0] += 1
+    files.add_odds(good, "odds-add-up-to-more", t)
+    t = tables.clone()
+    t.shapes[1] -= 1
+    files.add_odds(good, "odds-add-up-to-less", t)
+    t = tables.clone()
+    t.facts[0] += 1 << 50
+    files.add_odds(good, "odds-add-up-to-far-more", t)
+    t = tables.clone()
+    t.shape_uses[last] = 1
+    files.add_odds(good, "shapes-context-without-table", t)
+    t = tables.clone()
+    t.uses[middle] = 1
+    files.add_odds(good, "drawing-context-without-table", t)
+    t = tables.clone()
+    t.uses[2 * middle + 1] = 255
+    files.add_odds(good, "other-context-without-table", t)
+}
+
+priv fn BrokenFiles.add_odds(mut files: BrokenFiles, good: FileParts, name: str, tables: RawTables) {
+    let bytes = tables.bytes()
+    files.add(name, good.with(TABLES, packed(bytes, bytes.len())))
+}

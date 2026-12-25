@@ -20,7 +20,7 @@ Read only what the task needs.
 
 `scripts/pins.sh` holds the exact versions and hashes. Change them only there, in their own pull request.
 
-- **Compiler:** Blood 0.0.19. It needs Linux or WSL2 on x86-64, and glibc 2.27+. Browser builds also need `wasm-ld`.
+- **Compiler:** Blood 0.0.19. It needs Linux or WSL2 on x86-64, and glibc 2.27+.
 
 ## Size and shape
 

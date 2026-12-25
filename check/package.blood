@@ -1,4 +1,5 @@
-/// `check-samples`: compares what the reader makes of every sample with the right answers. `scripts/check.sh` runs it.
+/// `check-samples`: makes the samples and the broken files with the writer, and checks the reader and the writer against
+/// them. `scripts/check.sh` runs it.
 Package {
     name: "check-samples"
     entry: "check_samples.main"

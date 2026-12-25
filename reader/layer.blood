@@ -1,0 +1,57 @@
+/// A layer of a tile, as it comes out of a map.
+namespace rhumb_tile
+
+/// Most features, parts, points, triangles or texts in one lane of a tile.
+pub const MOST: u64 = 1 << 22
+
+/// One property of a layer: what each feature has for it.
+pub struct Column {
+    /// The name, as a number in the map's [[Words]].
+    pub name: u64,
+    pub cells: Vec<Cell>,
+}
+
+/// Which part of a piece a column came from.
+@derive(Copy, Eq, Show)
+pub enum Source {
+    Drawing
+    Other
+    /// A language, by its number in the description.
+    Language { number: u64 }
+}
+
+pub struct Columns {
+    pub source: Source,
+    pub list: Vec<Column>,
+}
+
+pub struct Layer {
+    /// The name, as a number in the map's [[Words]].
+    pub name: u64,
+    pub extent: i64,
+    pub version: u64,
+    pub grows: bool,
+    pub shapes: Shapes,
+    /// One for each feature; 0 is no id.
+    pub ids: Vec<u64>,
+    pub columns: Vec<Columns>,
+}
+
+/// The columns that came from one part of a piece, or `.None` when it gave this layer none.
+pub fn Layer.columns_from(layer: Layer, source: Source) -> Option<view Vec<Column>> {
+    for i in 0..layer.columns.len() { if layer.columns[i].source == source { return .Some(layer.columns[i].list) } }
+    .None
+}
+
+pub struct Tile {
+    pub place: Place,
+    pub layers: Vec<Layer>,
+}
+
+/// The layer above one with this name and extent.
+pub fn Tile.layer(tile: Tile, name: u64, extent: i64) -> Option<view Layer> {
+    for i in 0..tile.layers.len() {
+        if tile.layers[i].name == name && tile.layers[i].extent == extent { return .Some(tile.layers[i]) }
+    }
+    .None
+}

@@ -1,0 +1,19 @@
+namespace rhumb_tile
+
+test "texts are JSON values with commas between them" {
+    let words = Words.new()
+    let cells = read_texts(b"\"a\\u00e9\", 1.5,true,-0,\"a\\u00e9\"", mut words)?
+    assert words.text(0) == "aé"
+    assert cells == [.Text(0), .Number(1.5), .Flag(true), .Number(-0.0), .Text(0)]
+    let .Number(zero) = cells[3] else { fail Bad { why: "not a number" } }
+    assert zero.to_bits() == 1 << 63
+    assert read_texts(b"", mut words)?.len() == 0
+}
+
+test "other texts are refused" {
+    let words = Words.new()
+    for bad in ["null", "[1]", "1,", "1]", "1],[2", "\"a", "NaN", "1e999", "01", "\"\n\""] {
+        assert (try read_texts(std.bytes.of_str(bad), mut words)).ok() is .None
+    }
+    assert (try read_texts(b"\"\xff\"", mut words)).ok() is .None
+}

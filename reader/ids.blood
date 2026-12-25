@@ -1,0 +1,43 @@
+/// The ids of a layer, and which features keep what the feature above has (sections 8 and 9 of the spec).
+namespace rhumb_tile
+
+/// For each feature, the feature above that it keeps something from.
+pub fn read_stays(mut s: Stream, context: u64, features: Vec<Feature>) -> Vec<Option<u64>> fails { Bad } {
+    let stays: Vec<Option<u64>> = Vec.filled(features.len(), .None)
+    if !features.any({ f => f.parent is .Some(_) }) { return stays }
+    let how = s.pick(context, 2)?
+    let last: u64 = 0
+    for i in 0..features.len() {
+        let parent = features[i].parent
+        if parent is .None { continue }
+        if how == 1 { last = s.pick(context + 1 + last, 1)? }
+        if how == 0 || how == 1 && last == 1 { stays[i] = parent }
+    }
+    stays
+}
+
+/// `above` are the ids of the layer above, when this layer grows.
+pub fn read_ids(mut s: Stream, features: Vec<Feature>, above: [u64]) -> Vec<u64> fails { Bad } {
+    if s.pick(257, 1)? == 0 { return Vec.filled(features.len(), 0) }
+    let stays = read_stays(mut s, 273, features)?
+    let ids: Vec<u64> = []
+    let total: i64 = 0
+    let digit: u64 = 0
+    for stay in stays {
+        if stay is .Some(parent) {
+            ids.push(above[parent])
+            continue
+        }
+        let e = s.pick(240 + digit, 10)?
+        if e == 10 {
+            ids.push(s.plain(64)?)
+            continue
+        }
+        digit = e
+        total += s.zig(230)?
+        need(total >= 0, "id out of range")?
+        let id = (try total.to_u64().checked_mul(10)).ok() ?? fail Bad { why: "id out of range" }
+        ids.push((try id.checked_add(e)).ok() ?? fail Bad { why: "id out of range" })
+    }
+    ids
+}

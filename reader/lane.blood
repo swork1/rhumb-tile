@@ -1,0 +1,34 @@
+/// One lane of a piece: its places, and their tiles (section 6 of the spec).
+namespace rhumb_tile
+
+/// A place in a piece. They go up by [[Place.key]].
+@derive(Copy)
+pub struct Spot {
+    pub place: Place,
+    /// One bit for each place below that has a tile at or under it. 0 at the last zoom of the map.
+    pub some: u64,
+    /// The number of its tile, if it has one.
+    pub tile: Option<u64>,
+}
+
+pub struct Lane {
+    pub spots: Vec<Spot>,
+    pub tiles: Vec<Tile>,
+}
+
+pub fn Lane.spot(lane: Lane, place: Place) -> Option<Spot> {
+    let key = place.key()
+    let low: u64 = 0
+    let high = lane.spots.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if lane.spots[middle].place.key() < key { low = middle + 1 } else { high = middle }
+    }
+    if low < lane.spots.len() && lane.spots[low].place == place { .Some(lane.spots[low]) } else { .None }
+}
+
+pub fn Lane.tile(lane: Lane, place: Place) -> Option<view Tile> {
+    let .Some(spot) = lane.spot(place) else { return .None }
+    let .Some(number) = spot.tile else { return .None }
+    .Some(lane.tiles[number])
+}

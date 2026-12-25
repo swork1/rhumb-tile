@@ -10,6 +10,7 @@ Read only what the task needs.
 - **Samples:** [samples/README.md](samples/README.md) says what each file tests.
 - **The reader:** the library in `reader/` follows the spec. `check/` is the program that makes the samples and compares them with their right answers.
 - **The writer:** the library in `writer/`: `write_map` turns finished tiles into the bytes of a map file. It does not read or save files.
+- **Using both:** [docs/library.md](docs/library.md). Keep its examples working when you change what they use.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.

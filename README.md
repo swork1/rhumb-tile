@@ -68,11 +68,13 @@ Points, names and numbers come back exactly as they went in. The spec lists [the
 | [writer/](writer/) | A writer that turns finished tiles into a map file |
 | [check/](check/) | The program that makes the samples, and checks the reader and the writer against them |
 
-To read every sample and compare it with the right answers, on Linux or WSL2:
+To run every check, on Linux or WSL2. It also reads every sample and compares it with the right answers:
 
 ```sh
 scripts/check.sh
 ```
+
+[Using the reader and the writer](docs/library.md) shows how to add them to a program, with examples.
 
 ## Contributing
 
@@ -80,4 +82,4 @@ Bug reports and ideas are welcome in [issues](https://github.com/swork1/rhumb-ti
 
 ## License
 
-[MIT](LICENSE), except the two sample maps made from real data. [CREDITS.md](CREDITS.md) has their terms.
+[MIT](LICENSE), except the two sample maps made from real data and the code that cuts areas into triangles. [CREDITS.md](CREDITS.md) has their terms.

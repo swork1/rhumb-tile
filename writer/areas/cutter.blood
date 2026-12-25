@@ -1,6 +1,6 @@
 /// Cuts a shape into triangles, one corner at a time.
 ///
-/// This folder follows Earcut by Mapbox (ISC License, see CREDITS.md), so that areas look the same as in
+/// This folder follows Earcut by Mapbox (ISC License, see THIRD-PARTY-NOTICES.md), so that areas look the same as in
 /// viewers that cut them up themselves. It differs in one way: it keeps every corner it takes off, also the ones
 /// that Earcut drops without drawing a triangle, and where on the walk around the shape they were.
 namespace rhumb_tile_writer

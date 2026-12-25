@@ -1,4 +1,4 @@
-# Credits
+# Third-party notices
 
 Everything here is under the [MIT license](LICENSE), except the two sample maps made from real data and [the cutting of areas](#cutting-areas-into-triangles).
 

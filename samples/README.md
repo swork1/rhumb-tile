@@ -12,7 +12,7 @@ Each map file has its right answers next to it. A reader is right when every til
 | `streets.rhumb` | A small desert town from OpenStreetMap, zoom 12 to 14. Names in 63 more languages. | `streets-mvt.zip` |
 | `broken/` | Files that a reader must refuse. The name says what is wrong. Where it is found by changing bits, the name begins with the part that was changed. | |
 
-The zip files hold the tiles these maps were made from, as Mapbox Vector Tiles named `z-x-y.mvt`. The `streets` files are OpenStreetMap data under the Open Database License, not MIT. See [CREDITS.md](../CREDITS.md).
+The zip files hold the tiles these maps were made from, as Mapbox Vector Tiles named `z-x-y.mvt`. The `streets` files are OpenStreetMap data under the Open Database License, not MIT. See [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ## The JSON files
 

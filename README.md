@@ -82,4 +82,4 @@ Bug reports and ideas are welcome in [issues](https://github.com/swork1/rhumb-ti
 
 ## License
 
-[MIT](LICENSE), except the two sample maps made from real data and the code that cuts areas into triangles. [CREDITS.md](CREDITS.md) has their terms.
+[MIT](LICENSE), except the two sample maps made from real data and the code that cuts areas into triangles. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has their terms.

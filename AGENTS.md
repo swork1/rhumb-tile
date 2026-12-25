@@ -48,7 +48,7 @@ Read only what the task needs.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.
 - Measure before optimizing, and keep only changes that measure faster.
-- Read other formats' public specs freely, but do not copy or translate their code. If our work closely follows someone else's, credit it in [CREDITS.md](CREDITS.md) in the same pull request. Data in the samples is credited there too.
+- Read other formats' public specs freely, but do not copy or translate their code. If our work closely follows someone else's, credit it in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) in the same pull request. Data in the samples is credited there too.
 - **No Python.** Write tools in Blood, or in Bash when they are small. The guardrails check this.
 - Keep one way to do each thing. When you replace something, delete the old version in the same pull request.
 - Keep changes small, and keep `main` working.

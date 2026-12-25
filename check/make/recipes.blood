@@ -1,0 +1,101 @@
+/// How each sample is made: its settings, and which half or language each property goes to.
+namespace check_samples
+
+pub const SAMPLES: [str; 6] = ["tiny", "pair", "island", "rare", "trails", "streets"]
+
+/// `right` is only read to list its languages.
+pub fn settings_of(sample: str, right: RightTiles) -> rhumb_tile_writer.Settings fails { BadAnswer } {
+    match sample {
+        "tiny" => cut_up("One trail", (0, 0), [0], [])
+        "pair" => rhumb_tile_writer.Settings { languages: ["de", "es"], tables_id: true, ..cut_up("Two zooms, two languages", (0, 1), [0], []) }
+        "island" => rhumb_tile_writer.Settings {
+            fresh: [1], lanes: 2, lane_of: lanes([("trails", 1), ("places", 1)]), languages: ["de", "es"], tables_id: true,
+            ..cut_up("A made-up island", (0, 5), [0, 1, 3], [3])
+        }
+        "rare" => cut_up("Rare cases", (0, 3), [0, 2], [2, 3])
+        "trails" => rhumb_tile_writer.Settings {
+            credit: .Some("USDA Forest Service"), ..cut_up("Trails in a national forest", (10, 14), [10, 12], [12])
+        }
+        "streets" => rhumb_tile_writer.Settings {
+            credit: .Some("OpenFreeMap © OpenMapTiles Data from OpenStreetMap"), lanes: 4, languages: languages_in(right), tables_id: true,
+            lane_of: lanes([
+                ("landcover", 1), ("housenumber", 1), ("aeroway", 1), ("building", 2), ("park", 2), ("transportation", 3), ("water", 3),
+                ("boundary", 3), ("transportation_name", 3), ("mountain_peak", 3), ("waterway", 3), ("water_name", 3), ("aerodrome_label", 3),
+            ]),
+            ..cut_up("A small desert town", (12, 14), [12], [])
+        }
+        _ => fail BadAnswer { why: "no recipe for this sample" }
+    }
+}
+
+priv fn cut_up(name: str, zooms: (u64, u64), landing: Vec<u64>, splits: Vec<u64>) -> rhumb_tile_writer.Settings {
+    rhumb_tile_writer.Settings {
+        min: zooms.0, max: zooms.1, landing: landing.clone(), fresh: [], splits: .Some(splits.clone()), name: .Some(name.clone()), tables_id: false,
+    }
+}
+
+priv fn lanes(list: Vec<(str, u64)>) -> Vec<rhumb_tile_writer.LayerLane> {
+    let found: Vec<rhumb_tile_writer.LayerLane> = []
+    for each in list { found.push(rhumb_tile_writer.LayerLane { layer: each.0.clone(), lane: each.1 }) }
+    found
+}
+
+/// Which part of a piece a property goes to: what a map is drawn from goes to the drawing half.
+pub fn source_of(sample: str, layer: str, property: str, zoom: u64, languages: Vec<str>) -> rhumb_tile.Source {
+    if is_drawn(sample, layer, property, zoom) { return .Drawing }
+    if language_of(property) is .Some(code) {
+        if languages.find_index({ l => l == code }) is .Some(n) { return .Language(n) }
+    }
+    .Other
+}
+
+priv fn is_drawn(sample: str, layer: str, property: str, zoom: u64) -> bool {
+    match sample {
+        "tiny" => true
+        "pair" => property == "name"
+        "island" => is_one(property, ["kind", "ground", "level"]) || property == "name" && zoom > 1
+        "rare" => if layer == "numbers" { property != "huge" && property != "rising" }
+            else { is_one(property, ["name", "again", "flag", "mixed", "row", "part"]) }
+        "trails" => is_one(property, ["TRAIL_NAME", "TRAIL_TYPE"])
+        _ => is_drawn_in_streets(layer, property)
+    }
+}
+
+priv fn is_drawn_in_streets(layer: str, property: str) -> bool {
+    let named = is_one(property, ["name", "name_en", "name:latin", "name:nonlatin"])
+    match layer {
+        "landcover" => is_one(property, ["subclass", "class"])
+        "landuse" | "park" | "aeroway" => property == "class"
+        "waterway" => named || is_one(property, ["class", "brunnel", "intermittent"])
+        "water" => is_one(property, ["intermittent", "brunnel"])
+        "transportation" => is_one(property, ["brunnel", "class", "ramp", "service", "subclass", "oneway"])
+        "boundary" => is_one(property, ["admin_level", "maritime", "disputed", "claimed_by"])
+        "water_name" => named
+        "poi" => named || is_one(property, ["rank", "subclass", "class"])
+        "transportation_name" => named || is_one(property, ["class", "ref_length", "network", "ref"])
+        "aerodrome_label" => named || property == "iata"
+        "place" => named || is_one(property, ["class", "capital", "rank"])
+        _ => false
+    }
+}
+
+priv fn is_one(text: str, list: Vec<str>) -> bool { list.contains(text) }
+
+/// The language of a property such as `name:es` or `name_es`. The usual names of a place are in none.
+pub fn language_of(property: str) -> Option<str> {
+    let code = (try property.strip_prefix("name:")).ok() ?? (try property.strip_prefix("name_")).ok() ?? ""
+    if code == "" || is_one(code, ["en", "latin", "int", "nonlatin"]) { .None } else { .Some(code) }
+}
+
+priv fn languages_in(right: RightTiles) -> Vec<str> {
+    let found: Vec<str> = []
+    for tile in right.tiles {
+        for layer in tile {
+            for feature in layer.features {
+                for each in feature.properties { if language_of(each.name) is .Some(code) { if !found.contains(code) { found.push(code) } } }
+            }
+        }
+    }
+    found.sort()
+    found
+}

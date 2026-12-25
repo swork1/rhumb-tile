@@ -1,0 +1,118 @@
+/// A map file taken apart, so that one thing in it can be made wrong.
+namespace check_samples
+
+pub const DESCRIPTION: u64 = 0
+pub const TABLES: u64 = 1
+pub const ROOT: u64 = 2
+pub const PAGES: u64 = 3
+pub const DRAWING: u64 = 4
+pub const OTHER: u64 = 5
+pub const SPEECH: u64 = 6
+
+pub struct FileParts {
+    pub magic: Vec<u8>,
+    pub format: u8,
+    /// What the head says about the length of each part but the last, as its bytes hold it.
+    pub lengths: Vec<u64>,
+    pub parts: Vec<Vec<u8>>,
+}
+
+/// Takes a good file apart.
+pub fn FileParts.of(file: [u8]) -> FileParts {
+    let found = FileParts { magic: file[..4].to_vec(), format: file[4], lengths: [], parts: [] }
+    let at: u64 = 41
+    for i in 0..6 {
+        let raw = if i < 3 { rhumb_tile.little_endian(file, 5 + 4 * i, 4) } else { rhumb_tile.little_endian(file, 8 * i - 7, 8) }
+        let length = if i < 3 { raw } else { std.f64.from_bits(raw).to_u64() }
+        found.lengths.push(raw)
+        found.parts.push(file[at..at + length].to_vec())
+        at += length
+    }
+    found.parts.push(file[at..].to_vec())
+    found
+}
+
+pub fn FileParts.bytes(f: FileParts) -> Vec<u8> {
+    let out = f.magic.clone()
+    out.push(f.format)
+    for i in 0..6 { rhumb_tile_writer.push_bytes_of(mut out, f.lengths[i], if i < 3 { 4 } else { 8 }) }
+    for part in f.parts { out.push_bytes(part) }
+    out
+}
+
+pub fn FileParts.change(mut f: FileParts, part: u64, bytes: Vec<u8>) {
+    f.parts[part] = bytes.clone()
+    if part < 3 { f.lengths[part] = bytes.len() }
+    if part > 2 && part < 6 { f.lengths[part] = bytes.len().to_f64().to_bits() }
+}
+
+/// The file with another part.
+pub fn FileParts.with(f: FileParts, part: u64, bytes: Vec<u8>) -> Vec<u8> {
+    let changed = f.clone()
+    changed.change(part, bytes)
+    changed.bytes()
+}
+
+/// The file with another length for a part in its head. `raw` is how the head holds it.
+pub fn FileParts.lying(f: FileParts, part: u64, raw: u64) -> Vec<u8> {
+    let changed = f.clone()
+    changed.lengths[part] = raw
+    changed.bytes()
+}
+
+/// The file with another value in its description; without a value, the key is left out.
+pub fn FileParts.saying(f: FileParts, key: str, value: Option<str>) -> Vec<u8> { f.with(DESCRIPTION, say(f.parts[DESCRIPTION], key, value)) }
+
+/// A description with one value changed, added, or left out.
+pub fn say(description: Vec<u8>, key: str, value: Option<str>) -> Vec<u8> {
+    let start: str = "\"$key\":"
+    let members: Vec<Vec<u8>> = []
+    for each in members_of(description) { if !each.view_of().starts_with(std.bytes.of_str(start)) { members.push(each.clone()) } }
+    if value is .Some(new) {
+        let member: str = "$start$new"
+        members.push(std.bytes.of_str(member))
+    }
+    let out: Vec<u8> = []
+    for each in members {
+        out.push(if out.len() == 0 { '{' } else { ',' })
+        out.push_bytes(each)
+    }
+    out.push('}')
+    out
+}
+
+/// The members of a JSON object that has no brackets in its texts.
+priv fn members_of(object: Vec<u8>) -> Vec<Vec<u8>> {
+    let found: Vec<Vec<u8>> = [[]]
+    let (depth, quoted) = (0i64, false)
+    for byte in object.view_of()[1..object.len() - 1] {
+        if byte == '"' { quoted = !quoted }
+        if byte == '[' || byte == '{' { depth += 1 }
+        if byte == ']' || byte == '}' { depth -= 1 }
+        if byte == ',' && depth == 0 && !quoted { found.push([]) } else {
+            let last = found.len() - 1
+            found[last].push(byte)
+        }
+    }
+    found
+}
+
+/// These numbers, as pages and lists hold them.
+pub fn varints(numbers: Vec<u64>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in numbers { rhumb_tile_writer.push_varint(mut out, n) }
+    out
+}
+
+/// The bytes one after another.
+pub fn joined(list: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for each in list { out.push_bytes(each) }
+    out
+}
+
+pub fn flipped(bytes: Vec<u8>, at: u64, bits: u8) -> Vec<u8> {
+    let out = bytes.clone()
+    out[at] ^= bits
+    out
+}

@@ -1,0 +1,70 @@
+/// Makes a sample from its right answers.
+namespace check_samples
+
+pub fn make_sample(sample: str, right: RightTiles) -> Vec<u8> fails { BadAnswer, rhumb_tile_writer.Unfit } {
+    let settings = settings_of(sample, right)?
+    let words = rhumb_tile.Words.new()
+    let tiles: Vec<rhumb_tile.Tile> = []
+    for i in 0..right.names.len() {
+        let tile = rhumb_tile.Tile { place: place_named(right.names[i])?, layers: [] }
+        for layer in right.tiles[i] { tile.layers.push(make_layer(sample, layer, tile.place.z, settings.languages, mut words)) }
+        tiles.push(tile)
+    }
+    rhumb_tile_writer.write_map(settings, words, move tiles)?
+}
+
+/// A place from its name, `z-x-y`.
+priv fn place_named(name: str) -> rhumb_tile.Place fails { BadAnswer } {
+    let numbers: Vec<u64> = []
+    for part in name.split("-") {
+        numbers.push((try std.num.parse_u64(part)).ok() ?? fail BadAnswer { why: "a place is not named like `z-x-y`" })
+    }
+    if numbers.len() != 3 { fail BadAnswer { why: "a place is not named like `z-x-y`" } }
+    rhumb_tile.Place { z: numbers[0], x: numbers[1], y: numbers[2] }
+}
+
+priv fn make_layer(sample: str, right: RightLayer, zoom: u64, languages: Vec<str>, mut words: rhumb_tile.Words) -> rhumb_tile.Layer {
+    let shapes = rhumb_tile.Shapes.new()
+    let ids: Vec<u64> = []
+    for feature in right.features {
+        ids.push(feature.id)
+        let first = shapes.parts.len()
+        for part in feature.parts {
+            let start = shapes.points.len()
+            shapes.points.append_copy(part.points)
+            let points = rhumb_tile.Run { start, end: shapes.points.len() }
+            shapes.parts.push(rhumb_tile.Part { points, closed: part.closed, role: .Outline })
+        }
+        shapes.features.push(rhumb_tile.Feature {
+            kind: feature.kind, parts: rhumb_tile.Run { start: first, end: shapes.parts.len() },
+            triangles: rhumb_tile.Run { start: 0, end: 0 }, parent: .None,
+        })
+    }
+    rhumb_tile.Layer {
+        name: words.number(right.name.clone()), extent: right.extent.to_i64(), version: right.version, grows: false, shapes, ids,
+        columns: make_columns(sample, right, zoom, languages, mut words),
+    }
+}
+
+/// A column for every property, in the order they first come up.
+priv fn make_columns(sample: str, right: RightLayer, zoom: u64, languages: Vec<str>, mut words: rhumb_tile.Words) -> Vec<rhumb_tile.Columns> {
+    let found: Vec<rhumb_tile.Columns> = []
+    for row in 0..right.features.len() {
+        for each in right.features[row].properties {
+            let source = source_of(sample, right.name, each.name, zoom, languages)
+            let name = words.number(each.name.clone())
+            let at: u64 = found.find_index({ c => c.source == source }) ?? found.len()
+            if at == found.len() { found.push(rhumb_tile.Columns { source, list: [] }) }
+            let column: u64 = found[at].list.find_index({ c => c.name == name }) ?? found[at].list.len()
+            if column == found[at].list.len() {
+                found[at].list.push(rhumb_tile.Column { name, cells: Vec.filled(right.features.len(), .Nothing) })
+            }
+            found[at].list[column].cells[row] = match each.value {
+                .Text(text) => .Text(words.number(text.clone()))
+                .Number(number) => .Number(number)
+                .Flag(flag) => .Flag(flag)
+            }
+        }
+    }
+    found
+}

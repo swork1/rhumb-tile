@@ -1,0 +1,100 @@
+/// Pieces with one or two bits wrong: one file for everything that a reader finds wrong with them.
+namespace check_samples
+
+const TRIES: u64 = 20000
+/// A tile with an area that has a hole, and one with a ring of two points, which is not filled.
+const AREAS: str = """
+    {"0-0-0": [{"name": "a", "extent": 4096, "version": 2, "features": [
+      {"type": 3, "id": "0", "closed": [true, true], "properties": {},
+       "parts": [[[0, 0], [900, 0], [1000, 800], [0, 700]], [[100, 100], [100, 200], [200, 100]]]},
+      {"type": 3, "id": "0", "closed": [true], "properties": {}, "parts": [[[2000, 2000], [2100, 2000]]]}]}]}
+    """
+
+/// The same numbers every time, so that the files stay the same.
+priv struct Luck {
+    x: u64,
+}
+
+priv fn Luck.below(mut luck: Luck, n: u64) -> u64 {
+    luck.x ^= luck.x << 13
+    luck.x ^= luck.x >> 7
+    luck.x ^= luck.x << 17
+    (luck.x >> 8) % n
+}
+
+/// Keeps a file if the reader refuses it for a reason that is new for this part.
+priv fn BrokenFiles.keep(mut files: BrokenFiles, part: str, move bytes: Vec<u8>) {
+    let .Some(why) = refusal(bytes) else { return }
+    let name: str = "$part-${as_name(why)}"
+    if !files.list.any({ f => f.name == name }) { files.add(name, bytes) }
+}
+
+/// The same, but only if the drawing half of the smallest sample did not give that reason.
+priv fn BrokenFiles.keep_new(mut files: BrokenFiles, part: str, move bytes: Vec<u8>) {
+    let .Some(why) = refusal(bytes) else { return }
+    let known: str = "drawing-${as_name(why)}"
+    if !files.list.any({ f => f.name == known }) { files.keep(part, bytes) }
+}
+
+/// A sentence as the name of a file, without what comes after a colon.
+priv fn as_name(why: str) -> str {
+    let name: Vec<u8> = []
+    for byte in std.bytes.of_str(why) {
+        if byte == ':' { break }
+        let plain = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9'
+        name.push(if plain { byte } else { '-' })
+    }
+    (try std.bytes.to_str(name)).ok() ?? ""
+}
+
+/// The file with another drawing half, and with the check sum of that one in the other half.
+priv fn redrawn(good: FileParts, drawing: Vec<u8>) -> Vec<u8> {
+    let changed = good.clone()
+    changed.change(DRAWING, drawing)
+    changed.change(OTHER, joined([sum_of(drawing), good.parts[OTHER].view_of()[4..].to_vec()]))
+    changed.bytes()
+}
+
+pub fn BrokenFiles.add_bits(mut files: BrokenFiles, good: FileParts, pair: Vec<u8>) fails { rhumb_tile.Bad, BadAnswer, rhumb_tile_writer.Unfit } {
+    let (drawing, other) = (good.parts[DRAWING].clone(), good.parts[OTHER].clone())
+    for i in 0..drawing.len() * 8 { files.keep("drawing", redrawn(good, flipped(drawing, i / 8, 1 << (i % 8).to_u8()))) }
+    // The other half begins with the check sum of the drawing half, which is not what this is about.
+    for i in 32..other.len() * 8 { files.keep("other", good.with(OTHER, flipped(other, i / 8, 1 << (i % 8).to_u8()))) }
+    let luck = Luck { x: 20261225 }
+    // Some mistakes take two wrong bits.
+    for _ in 0..TRIES {
+        let first = flipped(drawing, luck.below(drawing.len()), 1 << luck.below(8).to_u8())
+        files.keep("drawing", redrawn(good, flipped(first, luck.below(drawing.len()), 1 << luck.below(8).to_u8())))
+        first = flipped(other, 4 + luck.below(other.len() - 4), 1 << luck.below(8).to_u8())
+        files.keep("other", good.with(OTHER, flipped(first, 4 + luck.below(other.len() - 4), 1 << luck.below(8).to_u8())))
+    }
+    // Or two wrong bytes in the packed streams at the end. Their lengths are in the heads at the start.
+    let streams = drawing[4].to_u64() + drawing[8].to_u64()
+    for _ in 0..TRIES {
+        let changed = drawing.clone()
+        for _ in 0..2 { changed[drawing.len() - 1 - luck.below(streams)] = luck.below(256).to_u8() }
+        files.keep("drawing", redrawn(good, changed))
+    }
+    files.add_bits_of_growth(mut luck, Pair.of(pair)?)
+    files.add_bits_of_areas(mut luck)?
+}
+
+/// What only goes wrong when a tile builds on the one above.
+priv fn BrokenFiles.add_bits_of_growth(mut files: BrokenFiles, mut luck: Luck, parts: Pair) {
+    let grown = parts.first.drawing.clone()
+    for _ in 0..TRIES {
+        let first = flipped(grown, 4 + luck.below(grown.len() - 4), 1 << luck.below(8).to_u8())
+        let bytes = parts.with_first(parts.first.redrawn(flipped(first, 4 + luck.below(grown.len() - 4), 1 << luck.below(8).to_u8())))
+        files.keep_new("growth", bytes)
+    }
+}
+
+/// What only goes wrong with areas.
+priv fn BrokenFiles.add_bits_of_areas(mut files: BrokenFiles, mut luck: Luck) fails { BadAnswer, rhumb_tile_writer.Unfit } {
+    let good = FileParts.of(make_sample("tiny", read_json(std.bytes.of_str(AREAS))?)?)
+    let drawing = good.parts[DRAWING].clone()
+    for _ in 0..TRIES {
+        let first = flipped(drawing, luck.below(drawing.len()), 1 << luck.below(8).to_u8())
+        files.keep_new("area", redrawn(good, flipped(first, luck.below(drawing.len()), 1 << luck.below(8).to_u8())))
+    }
+}

@@ -359,7 +359,7 @@ A feature's **parent** is the feature that its first following part follows. Fea
 
 **A nudge** is `r = sym(c)`, from 0 to 8, and means `(floor(r / 3) - 1, r mod 3 - 1)`.
 
-**Points (type 1):** the part must have one point. It is the point above plus a nudge from context 807.
+**Points (type 1):** this part must have exactly one point. It is the first point of the part above, plus a nudge from context 807. The part above may have more points.
 
 **All other types:** let `m` be this part's number of points.
 

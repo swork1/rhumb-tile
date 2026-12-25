@@ -257,3 +257,29 @@ test "a version before without good tables is refused" {
     for i in 0..rhumb_tile.SLOTS { slots.push((rhumb_tile.SLOTS << 8 | i << 20).to_u32()) }
     assert (try Odds.from(slots)).ok() is .None
 }
+
+test "a tile with another id in its landing piece than in its growth piece is refused" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 2)
+    settings.landing = [0, 1]
+    settings.fresh = []
+    settings.languages = ["de", "es"]
+    let bytes = write_map(settings, words, some_tiles(0, 2, mut words))?
+    let place = rhumb_tile.Place { z: 1, x: 0, y: 0 }
+    let good = bytes.clone()
+    let file = rhumb_tile.MapFile.open(good)?
+    let at = file.find(rhumb_tile.Piece { place, grows: false })? ?? fail rhumb_tile.Bad { why: "no such piece" }
+    // The drawing half begins with how many ids there are, 1, and the id. The other parts begin with its check sum.
+    bytes[at.drawing.start + 1] ^= 1
+    let sum: Vec<u8> = []
+    push_bytes_of(mut sum, std.hash.crc32(bytes[at.drawing.start..at.drawing.end]).to_u64(), 4)
+    for i in 0..4 { bytes[at.other.start + i] = sum[i] }
+    let map = rhumb_tile.Map.open(bytes)?
+    map.wanted.languages = []
+    assert map.tile(place, .Growth)? is .Some(_)
+    let said: str = try {
+        let _ = map.tile(place, .Landing)?
+        "it is fine"
+    } catch { rhumb_tile.Bad { why } => why }
+    assert said == "one tile with two ids"
+}

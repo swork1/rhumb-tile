@@ -143,3 +143,53 @@ test "a number that is not finite is refused" {
     layer.columns.push(rhumb_tile.Columns { source: .Other, list: [rhumb_tile.Column { name: words.number("b"), cells }] })
     assert (try columns_come_back(layer, .None, mut words)).ok() is .None
 }
+
+/// Why the reader refuses the columns of a layer with three features that `out` stands for. The tile brings one text.
+fn refused_columns(out: Symbols, grows: bool) -> str fails { Unfit } {
+    let words = rhumb_tile.Words.new()
+    let layer = plain_layer(words.number("roads"), 3)
+    layer.grows = grows
+    let counts = Counts.new()
+    counts.add(out, .Other)
+    let learned = Learned.of(counts)
+    try {
+        let tables = rhumb_tile.Tables.read(learned.pack())?
+        let packed = learned.pack_stream(out, .Other)
+        let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.properties, tables.other_uses)?
+        let s = rhumb_tile.Stream.start(move head, tables.properties, packed.body, 1 << 26)?
+        let cells: Vec<rhumb_tile.Cell> = [.Text(words.number("name"))]
+        let texts = rhumb_tile.TileTexts.new(cells)
+        let _ = rhumb_tile.read_columns(mut s, mut texts, mut rhumb_tile.Lent.new(), .Other, layer, .None)?
+        "it is fine"
+    } catch { rhumb_tile.Bad { why } => why }
+}
+
+test "columns that cannot be are refused" {
+    let out = Symbols.new()
+    out.num(250, 5000)?
+    assert refused_columns(out, false)? == "too many columns"
+    // One column, named by the first text.
+    let one = Symbols.new()
+    one.sym(250, 1)
+    one.sym(251, 0)
+    out = one.clone()
+    for (context, symbol) in [(252u64, 2u64), (255, 1), (254, 0)] { out.sym(context, symbol) }
+    assert refused_columns(out, false)? == "empty run"
+    let exact = one.clone()
+    for (context, symbol) in [(252u64, 0u64), (256, 9), (259, 0)] { exact.sym(context, symbol) }
+    out = exact.clone()
+    out.sym(180, 1)
+    assert refused_columns(out, false)? == "number out of range"
+    out = exact.clone()
+    out.sym(180, 128)
+    out.bits(0x7ff0000000000000, 63)
+    assert refused_columns(out, false)? == "not a finite number"
+    out = one.clone()
+    for (context, symbol) in [(252u64, 0u64), (256, 8), (258, 0)] { out.sym(context, symbol) }
+    out.num(160, (1 << 53) - 1)?
+    out.num(179, (1 << 53) - 1)?
+    assert refused_columns(out, false)? == "number too large"
+    out = Symbols.new()
+    for (context, symbol) in [(250u64, 1u64), (276, 0), (251, 0), (252, 0), (256, 0), (0, 238), (277, 0)] { out.sym(context, symbol) }
+    assert refused_columns(out, true)? == "no such text above"
+}

@@ -1,6 +1,6 @@
 # Rhumb Tile
 
-A vector map format, now at draft 0.12: the spec, sample files, and a small Python reader that checks them. A Blood reader in `reader/` will replace the Python one. A writer comes later. Do not start on it until the maintainer says so. Language: [Blood](https://blood-lang.org/).
+A vector map format, now at draft 0.12: the spec, sample files, and a reader that is checked against them. A writer comes later. Do not start on it until the maintainer says so. Language: [Blood](https://blood-lang.org/).
 
 ## Route
 
@@ -8,7 +8,7 @@ Read only what the task needs.
 
 - **The format:** [SPEC.md](SPEC.md). [README.md](README.md) explains it with pictures.
 - **Samples:** [samples/README.md](samples/README.md) says what each file tests.
-- **The Python reader:** `python3 reader/check.py` compares every sample with its right answers. It follows the spec and is not meant to be fast. It uses only Python's own library.
+- **The reader:** the library in `reader/` follows the spec. `check/` is the program that compares every sample with its right answers.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.
@@ -42,11 +42,12 @@ Read only what the task needs.
 ## Rules
 
 - **The spec leads.** A change to the bytes changes the spec, the sample files, and the format number in the same pull request. The format number is the draft number: 12 for draft 0.12.
-- **Do not edit the samples by hand.** They come from a writer that is not in this repository yet. Until it is, change them or the bytes of the format only when the maintainer says so. Fixes to wording, the Python reader, and the checks are fine.
+- **Do not edit the samples by hand.** They come from a writer that is not in this repository yet. Until it is, change them or the bytes of the format only when the maintainer says so. Fixes to wording, the reader, and the checks are fine.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.
 - Measure before optimizing, and keep only changes that measure faster.
 - Read other formats' public specs freely, but do not copy or translate their code. If our work closely follows someone else's, credit it in [CREDITS.md](CREDITS.md) in the same pull request. Data in the samples is credited there too.
+- **No Python.** Write tools in Blood, or in Bash when they are small. The guardrails check this.
 - Keep one way to do each thing. When you replace something, delete the old version in the same pull request.
 - Keep changes small, and keep `main` working.
 - Ask before adding dependencies, vendored code, or test data.
@@ -59,7 +60,7 @@ Read only what the task needs.
 
 ## Before you finish
 
-1. Run `scripts/check.sh`: the guardrails, then the samples, then `blood check`, `blood lint`, and `blood test` once there is Blood code.
+1. Run `scripts/check.sh`: the guardrails, then `blood check`, `blood lint` and `blood test`, then the samples.
 2. If you changed the guardrails, also run `scripts/guardrails_test.sh`.
 
 In a new clone, run `git config core.hooksPath .githooks` once so the guardrails run before every push.

@@ -1,0 +1,127 @@
+/// Checks the reader against all samples: `check-samples FOLDER [NAME ...]`.
+namespace check_samples
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            std.sys.Stdio.eprintln("usage: check-samples FOLDER [NAME ...]")
+            return 2
+        }
+        try { if check_all(args[0], args.view_of()[1..])? { 0 } else { 1 } } catch {
+            std.sys.IoError { kind, path, .. } => stopped("$path: ${kind.message()}")
+            BadAnswer { why } => stopped(why)
+            e => stopped("cannot read a zip file: $e")
+        }
+    }
+}
+
+priv fn stopped(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("check-samples: $why")
+    1
+}
+
+/// Whether everything is right. Without names, this checks every sample and that every broken file is refused.
+priv fn check_all(folder: str, names: [str]) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadAnswer, zip.Error } {
+    let good = true
+    let samples: Vec<str> = []
+    for name in names { samples.push(name.clone()) }
+    if names.len() == 0 { samples = maps_in(folder)? }
+    for name in samples {
+        let right = answers(folder, name)?
+        let bytes = std.sys.Fs.read("$folder/$name.rhumb")?
+        let found = try { check_sample(bytes, right)? } catch {
+            rhumb_tile.Bad { why } => Found { good: false, says: "refused: $why" }
+        }
+        good = good && found.good
+        std.sys.Stdio.write_out("${padded(name)} ${found.says}\n")?
+    }
+    if names.len() == 0 { good = check_broken("$folder/broken")? && good }
+    good
+}
+
+/// The names of the maps right in a folder, sorted.
+priv fn maps_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.fs_ops.walk_dir(folder)? {
+        if entry.depth > 1 { continue }
+        let file = std.path.file_name(entry.path) ?? ""
+        if (try file.strip_suffix(".rhumb")).ok() is .Some(name) { names.push(name) }
+    }
+    names.sort()
+    names
+}
+
+/// The right answers for a sample: a JSON file, or vector tiles in a zip file.
+priv fn answers(folder: str, name: str) -> RightTiles needs { std.sys.Fs } fails { std.sys.IoError, BadAnswer, zip.Error } {
+    let json: str = "$folder/$name.json"
+    if std.sys.Fs.exists(json)? { return read_json(std.sys.Fs.read(json)?)? }
+    let archive = zip.Archive.from_bytes(std.sys.Fs.read("$folder/$name-mvt.zip")?)?
+    let right = RightTiles { names: [], tiles: [] }
+    for i in 0..archive.entries().len() {
+        right.names.push(archive.entries()[i].path.strip_suffix(".mvt") ?? fail BadAnswer { why: "a file in the zip is not a tile" })
+        right.tiles.push(read_vector_tile(archive.bytes_at(i, zip.Options.default())?)?)
+    }
+    right
+}
+
+priv struct Found {
+    good: bool,
+    says: str,
+}
+
+/// Reads every tile both ways, and compares them with the answers.
+priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile.Bad } {
+    let map = rhumb_tile.Map.open(bytes)?
+    let count = Filled { areas: 0, wrong: 0 }
+    for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
+        let tiles: u64 = 0
+        count = Filled { areas: 0, wrong: 0 }
+        for place in map.places(way)? {
+            let .Some(number) = map.tile(place, way)? else { continue }
+            let name: str = "${place.z}-${place.x}-${place.y}"
+            let .Some(at) = right.names.find_index({ n => n == name }) else {
+                return Found { good: false, says: "tile $name should not be there" }
+            }
+            tiles += 1
+            if difference(map.words, map.lanes(number), place, right.tiles[at]) is .Some(why) {
+                return Found { good: false, says: "tile $name is different: $why" }
+            }
+            let more = filled(map.words, map.lanes(number), place, right.tiles[at])
+            count = Filled { areas: count.areas + more.areas, wrong: count.wrong + more.wrong }
+        }
+        if tiles != right.names.len() { return Found { good: false, says: "$tiles tiles, not ${right.names.len()}" } }
+        if count.wrong > 0 { return Found { good: false, says: "${count.wrong} of ${count.areas} areas are filled wrong" } }
+    }
+    Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, and ${count.areas} areas filled right" }
+}
+
+/// Every broken file must be refused, and nothing else may happen.
+priv fn check_broken(folder: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let names = maps_in(folder)?
+    let missed: str = ""
+    let count: u64 = 0
+    for name in names {
+        let bytes = std.sys.Fs.read("$folder/$name.rhumb")?
+        if is_refused(bytes) { count += 1 } else { missed.push(" $name") }
+    }
+    let said: str = if missed == "" { "" } else { "; NOT refused:$missed" }
+    std.sys.Stdio.write_out("${padded("broken")} $count refused$said\n")?
+    missed == ""
+}
+
+/// Reads every tile of a map, both ways, and tells whether the reader refused any of it.
+pub fn is_refused(bytes: [u8]) -> bool { (try read_everything(bytes)).ok() is .None }
+
+priv fn read_everything(bytes: [u8]) fails { rhumb_tile.Bad } {
+    let map = rhumb_tile.Map.open(bytes)?
+    for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
+        for place in map.places(way)? { let _ = map.tile(place, way)? }
+    }
+}
+
+priv fn padded(name: str) -> str {
+    let line: str = ""
+    line.push_pad_end(name, 10, std.text.Char(' '))
+    line
+}

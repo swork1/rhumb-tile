@@ -1,0 +1,118 @@
+/// The right answers for a tile, from the JSON files next to the samples.
+namespace check_samples
+
+/// The answers are not what they should be.
+pub struct BadAnswer {
+    pub why: str,
+}
+
+pub struct RightLayer {
+    pub name: str,
+    pub extent: u64,
+    pub version: u64,
+    pub features: Vec<RightFeature>,
+}
+
+pub struct RightFeature {
+    pub kind: u64,
+    pub id: u64,
+    pub parts: Vec<RightPart>,
+    /// Twice the size of all triangles together, when the answers say so.
+    pub fill: Option<u64>,
+    pub properties: Vec<Property>,
+}
+
+pub struct RightPart {
+    pub points: Vec<rhumb_tile.Point>,
+    pub closed: bool,
+}
+
+pub struct Property {
+    pub name: str,
+    pub value: Value,
+}
+
+@derive(Show)
+pub enum Value {
+    Text { text: str }
+    Number { value: f64 }
+    Flag { value: bool }
+}
+
+/// The same as the right answers: 1 is not `true`, and 0 is not -0.
+pub fn Value.is(a: Value, b: Value) -> bool {
+    match a {
+        .Text(x) => if b is .Text(y) { x == y } else { false },
+        .Number(x) => if b is .Number(y) { x.to_bits() == y.to_bits() } else { false },
+        .Flag(x) => if b is .Flag(y) { x == y } else { false },
+    }
+}
+
+/// All tiles of a JSON file, by their name `z-x-y`.
+pub struct RightTiles {
+    pub names: Vec<str>,
+    pub tiles: Vec<Vec<RightLayer>>,
+}
+
+pub fn read_json(bytes: [u8]) -> RightTiles fails { BadAnswer } {
+    let all = (try std.json.Value.parse_bytes(bytes)).ok() ?? fail BadAnswer { why: "the answers are not JSON" }
+    let .Object { keys, values } = all else { fail BadAnswer { why: "the answers are not an object" } }
+    let found = RightTiles { names: [], tiles: [] }
+    for i in 0..keys.len() {
+        found.names.push(keys.get(i).clone())
+        let layers: Vec<RightLayer> = []
+        for layer in items(values.get(i))? { layers.push(json_layer(layer)?) }
+        found.tiles.push(layers)
+    }
+    found
+}
+
+priv fn json_layer(v: std.json.Value) -> RightLayer fails { BadAnswer } {
+    let features: Vec<RightFeature> = []
+    for f in items(member(v, "features")?)? { features.push(json_feature(f)?) }
+    RightLayer { name: text(member(v, "name")?)?, extent: number(v, "extent")?, version: number(v, "version")?, features }
+}
+
+priv fn json_feature(v: std.json.Value) -> RightFeature fails { BadAnswer } {
+    let closed = items(member(v, "closed")?)?
+    let parts: Vec<RightPart> = []
+    for part in items(member(v, "parts")?)? {
+        let points: Vec<rhumb_tile.Point> = []
+        for p in items(part)? { points.push(rhumb_tile.Point { x: coordinate(p, 0)?, y: coordinate(p, 1)? }) }
+        if parts.len() >= closed.len() { fail BadAnswer { why: "more parts than `closed` says" } }
+        parts.push(RightPart { points, closed: closed[parts.len()].as_bool() ?? false })
+    }
+    let .Object { keys, values } = member(v, "properties")? else { fail BadAnswer { why: "properties are not an object" } }
+    let properties: Vec<Property> = []
+    for i in 0..keys.len() { properties.push(Property { name: keys.get(i).clone(), value: json_value(values.get(i))? }) }
+    let id = (try std.num.parse_u64(text(member(v, "id")?)?)).ok() ?? fail BadAnswer { why: "an id is not a number" }
+    let fill: Option<u64> = .None
+    if v.get_view("fill") is .Some(size) { fill = size.as_u64() }
+    RightFeature { kind: number(v, "type")?, id, parts, fill, properties }
+}
+
+priv fn json_value(v: std.json.Value) -> Value fails { BadAnswer } {
+    if v.as_str() is .Some(text) { return .Text(text) }
+    if v.as_bool() is .Some(flag) { return .Flag(flag) }
+    .Number(v.as_f64() ?? fail BadAnswer { why: "a property of another kind" })
+}
+
+priv fn member(v: std.json.Value, key: str) -> view std.json.Value from { v } fails { BadAnswer } {
+    v.get_view(key) ?? fail BadAnswer { why: "no `$key` in the answers" }
+}
+
+priv fn number(v: std.json.Value, key: str) -> u64 fails { BadAnswer } {
+    member(v, key)?.as_u64() ?? fail BadAnswer { why: "`$key` is not a whole number" }
+}
+
+priv fn text(v: std.json.Value) -> str fails { BadAnswer } { v.as_str() ?? fail BadAnswer { why: "not a text" } }
+
+priv fn coordinate(p: std.json.Value, i: u64) -> i64 fails { BadAnswer } {
+    let .Some(v) = p.at_view(i) else { fail BadAnswer { why: "half a point" } }
+    v.as_i64() ?? fail BadAnswer { why: "a coordinate is not a whole number" }
+}
+
+priv fn items(v: std.json.Value) -> [std.json.Value] from { v } fails { BadAnswer } {
+    let .List { items } = v else { fail BadAnswer { why: "not a list" } }
+    items.view_of()
+}

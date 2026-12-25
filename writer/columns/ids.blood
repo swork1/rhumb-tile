@@ -1,0 +1,54 @@
+/// The ids of a layer, and what features keep from the ones above (sections 8 and 9 of the spec).
+namespace rhumb_tile_writer
+
+/// Says which features have the same as their parent: `same` has an answer for each that has one. When too few
+/// do, none are said to. Gives for each feature whether it is done.
+pub fn write_stays(mut out: Symbols, context: u64, same: Vec<Option<bool>>, least: u64) -> Vec<bool> {
+    let yes: u64 = 0
+    let no: u64 = 0
+    for each in same {
+        if each is .Some(it) { if it { yes += 1 } else { no += 1 } }
+    }
+    let done: Vec<bool> = Vec.filled(same.len(), false)
+    if yes + no == 0 { return done }
+    let how: u64 = if yes == 0 || yes < least * no { 2 } else if no > 0 { 1 } else { 0 }
+    out.sym(context, how)
+    if how == 2 { return done }
+    let last: u64 = 0
+    for i in 0..same.len() {
+        let .Some(it) = same[i] else { continue }
+        done[i] = it
+        if how == 1 {
+            let answer: u64 = if it { 1 } else { 0 }
+            out.sym(context + 1 + last, answer)
+            last = answer
+        }
+    }
+    done
+}
+
+/// `above` are the ids of the layer above, and `parents` the features there that these go on from.
+pub fn write_ids(mut out: Symbols, ids: Vec<u64>, parents: Vec<Option<u64>>, above: [u64]) fails { Unfit } {
+    if !ids.any({ id => id > 0 }) {
+        out.sym(257, 0)
+        return
+    }
+    out.sym(257, 1)
+    let same: Vec<Option<bool>> = []
+    for i in 0..ids.len() { same.push(if parents[i] is .Some(p) { .Some(above[p] == ids[i]) } else { .None }) }
+    let done = write_stays(mut out, 273, same, 0)
+    let last: u64 = 0
+    let digit: u64 = 0
+    for i in 0..ids.len() {
+        if done[i] { continue }
+        if ids[i] >= 1 << 53 {
+            out.sym(240 + digit, 10)
+            out.bits(ids[i], 64)
+            continue
+        }
+        out.sym(240 + digit, ids[i] % 10)
+        digit = ids[i] % 10
+        out.zig(230, (ids[i] / 10).to_i64() - last.to_i64())?
+        last = ids[i] / 10
+    }
+}

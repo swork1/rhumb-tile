@@ -1,0 +1,145 @@
+namespace rhumb_tile_writer
+
+/// Points in a row, and lines of different lengths, some past the edge.
+fn plain_layer(name: u64, features: u64) -> rhumb_tile.Layer {
+    let d = Drawing.new()
+    for i in 0..features {
+        let x = (i * 37 % 4200).to_i64()
+        d.add(2, [[(x, 10), (x + 3 + (i * i % 91).to_i64(), 40)]], false)
+    }
+    rhumb_tile.Layer { name, extent: 4096, version: 2, grows: false, shapes: d.shapes, ids: [], columns: [] }
+}
+
+/// A value for feature `i`, of a sort that suits one of the ways to send a column.
+fn some_value(mut x: u64, sort: u64, i: u64, reach: rhumb_tile.Reach, mut words: rhumb_tile.Words) -> rhumb_tile.Cell {
+    let r = next(mut x)
+    if sort == 0 { return .Text(words.number("same")) }
+    if sort == 1 { return .Text(words.number("kind ${r % 12}")) }
+    if sort == 2 { return .Text(words.number("name \"${r % 900}\" é")) }
+    if sort == 3 { return .Number((r % 5000).to_f64() / 100.0) }
+    if sort == 4 { return .Number(1000000.0 + (i * 3).to_f64() - 7.0) }
+    if sort == 5 { return .Number(reach.length * 1.2345678901 * (1.0 + (r % 100).to_f64() / 1e9)) }
+    if sort == 6 { return .Number((r % 1000003).to_f64() / -7919.0) }
+    if sort == 7 { return .Flag(r % 3 == 0) }
+    if r % 4 == 0 { .Number(-0.0) } else if r % 4 == 1 { .Number(1e300) } else if r % 4 == 2 { .Flag(true) } else { .Text(words.number("1")) }
+}
+
+fn fill_columns(mut layer: rhumb_tile.Layer, mut x: u64, mut words: rhumb_tile.Words) {
+    let list: Vec<rhumb_tile.Column> = []
+    let reaches = layer.shapes.reaches(layer.extent)
+    for sort in 0..9 {
+        for gaps in 0..3 {
+            let cells: Vec<rhumb_tile.Cell> = []
+            for i in 0..layer.shapes.features.len() {
+                let gone = gaps == 1 && next(mut x) % 3 == 0 || gaps == 2 && i % 40 < 20
+                cells.push(if gone { .Nothing } else { some_value(mut x, sort, i, reaches[i], mut words) })
+            }
+            list.push(rhumb_tile.Column { name: words.number("name $sort $gaps"), cells })
+        }
+    }
+    layer.columns.push(rhumb_tile.Columns { source: .Other, list })
+}
+
+/// Whether the columns are the same once they are packed and read back. `above` is the tile above.
+fn columns_come_back(layer: rhumb_tile.Layer, above: Option<view rhumb_tile.Tile>, mut words: rhumb_tile.Words) -> bool fails { Unfit, rhumb_tile.Bad } {
+    let (out, texts) = (Symbols.new(), NewTexts.new())
+    let lent = texts_above(above, .Other)
+    let parents: Vec<Option<u64>> = []
+    for f in layer.shapes.features { parents.push(f.parent) }
+    let over: Option<view rhumb_tile.Layer> = .None
+    if layer.grows && above is .Some(tile) { over = tile.layer(layer.name, layer.extent) }
+    write_columns(mut out, mut texts, words, .Other, layer, ColumnsAbove { layer: over, parents, texts: lent })?
+    let json: Vec<u8> = []
+    for cell in texts.list { push_json(mut json, cell, words)? }
+    let counts = Counts.new()
+    counts.add(out, .Other)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    let packed = learned.pack_stream(out, .Other)
+    let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.properties, tables.other_uses)?
+    let s = rhumb_tile.Stream.start(move head, tables.properties, packed.body, 1 << 26)?
+    let cells = rhumb_tile.read_texts(json, mut words)?
+    let back_texts = rhumb_tile.TileTexts.new(cells)
+    let back = rhumb_tile.read_columns(mut s, mut back_texts, mut rhumb_tile.Lent.new(), .Other, layer, above)?
+    s.done()?
+    back_texts.done()?
+    let right = layer.columns_from(.Other) ?? return back.len() == 0
+    if back.len() != right.len() { return false }
+    for i in 0..back.len() {
+        if back[i].name != right[i].name { return false }
+        for j in 0..back[i].cells.len() {
+            if TextKey.of(back[i].cells[j]) != TextKey.of(right[i].cells[j]) { return false }
+        }
+    }
+    true
+}
+
+test "columns of every sort come back, with and without gaps" {
+    let counts: Vec<u64> = [1, 2, 5, 60, 700]
+    for seed in 1..6 {
+        let x = seed
+        let words = rhumb_tile.Words.new()
+        let layer = plain_layer(words.number("roads"), counts[seed - 1])
+        fill_columns(mut layer, mut x, mut words)
+        assert columns_come_back(layer, .None, mut words)?
+    }
+}
+
+test "a layer that grows borrows from the layer above, and comes back" {
+    let x: u64 = 99
+    let words = rhumb_tile.Words.new()
+    let old = plain_layer(words.number("roads"), 80)
+    fill_columns(mut old, mut x, mut words)
+    let layer = plain_layer(words.number("roads"), 200)
+    layer.grows = true
+    fill_columns(mut layer, mut x, mut words)
+    // Two in three features go on from one above. Most keep what it has.
+    for i in 0..200 {
+        if i % 3 == 0 { continue }
+        let parent = (i * 7) % 80
+        layer.shapes.features[i].parent = .Some(parent)
+        for c in 0..27 {
+            if c % 4 != 1 || i % 11 != 0 { layer.columns[0].list[c].cells[i] = old.columns[0].list[c].cells[parent] }
+        }
+    }
+    let first = layer.columns[0].list.remove(0)?
+    layer.columns[0].list.push(first)
+    let tile = rhumb_tile.Tile { place: rhumb_tile.Place { z: 3, x: 1, y: 1 }, layers: [] }
+    tile.layers.push(old)
+    assert columns_come_back(layer, .Some(tile), mut words)?
+}
+
+test "ids of every size come back, and stay the same as above" {
+    let ids: Vec<u64> = [0, 9, 10, 123456789012, 9007199254740991, 9007199254740992, 18446744073709551615, 7, 70]
+    let features: Vec<rhumb_tile.Feature> = []
+    let parents: Vec<Option<u64>> = []
+    for i in 0..ids.len() {
+        let parent: Option<u64> = if i % 2 == 0 { .Some(i / 2) } else { .None }
+        let none = rhumb_tile.Run { start: 0, end: 0 }
+        features.push(rhumb_tile.Feature { kind: 1, parts: none, triangles: none, parent })
+        parents.push(parent)
+    }
+    let near: Vec<u64> = [0, 10, 5, 18446744073709551615, 70]
+    let far: Vec<u64> = [1, 1, 1, 1, 1]
+    for above in [near, far] {
+        let s = Symbols.new()
+        write_ids(mut s, ids, parents, above)?
+        let counts = Counts.new()
+        counts.add(s, .Other)
+        let learned = Learned.of(counts)
+        let tables = rhumb_tile.Tables.read(learned.pack())?
+        let packed = learned.pack_stream(s, .Other)
+        let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.properties, tables.other_uses)?
+        let back = rhumb_tile.Stream.start(move head, tables.properties, packed.body, 0)?
+        assert rhumb_tile.read_ids(mut back, features, above)? == ids
+        back.done()?
+    }
+}
+
+test "a number that is not finite is refused" {
+    let words = rhumb_tile.Words.new()
+    let layer = plain_layer(words.number("a"), 1)
+    let cells: Vec<rhumb_tile.Cell> = [.Number(std.f64.INFINITY)]
+    layer.columns.push(rhumb_tile.Columns { source: .Other, list: [rhumb_tile.Column { name: words.number("b"), cells }] })
+    assert (try columns_come_back(layer, .None, mut words)).ok() is .None
+}

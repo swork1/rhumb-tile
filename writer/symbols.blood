@@ -60,6 +60,16 @@ pub fn Symbols.num(mut s: Symbols, context: u64, value: u64) fails { Unfit } {
 /// Adds a number that can be below 0.
 pub fn Symbols.zig(mut s: Symbols, context: u64, value: i64) fails { Unfit } { s.num(context, folded(value))? }
 
+/// Adds everything that another list holds.
+pub fn Symbols.append(mut s: Symbols, more: Symbols) {
+    s.contexts.append_copy(more.contexts)
+    s.symbols.append_copy(more.symbols)
+    for i in 0..more.plain.len() {
+        let last = i + 1 == more.plain.len() && more.taken > 0
+        s.bits(more.plain[i].to_u64(), if last { more.taken } else { 8 })
+    }
+}
+
 /// Every symbol as `context << 8 | symbol`, going up.
 pub fn Symbols.sorted(s: Symbols) -> Vec<u32> {
     let all: Vec<u32> = Vec.with_capacity(s.symbols.len())

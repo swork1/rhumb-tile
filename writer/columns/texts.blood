@@ -1,0 +1,75 @@
+/// The texts that a tile brings along, and the ones it can borrow (sections 4 and 8 of the spec).
+namespace rhumb_tile_writer
+
+/// Two values are the same text when they are of one kind and have the same bits.
+@derive(Copy, Eq, Ord, Hash)
+pub struct TextKey {
+    kind: u64,
+    bits: u64,
+}
+
+pub fn TextKey.of(cell: rhumb_tile.Cell) -> TextKey {
+    match cell {
+        .Nothing => TextKey { kind: 0, bits: 0 }
+        .Text { word } => TextKey { kind: 1, bits: word }
+        .Number { value } => TextKey { kind: 2, bits: value.to_bits() }
+        .Flag { value } => TextKey { kind: 3, bits: if value { 1 } else { 0 } }
+    }
+}
+
+/// The texts of one tile in one part of a piece, in the order they first come up.
+pub struct NewTexts {
+    pub list: Vec<rhumb_tile.Cell>,
+    known: Map<TextKey, u64>,
+}
+
+pub fn NewTexts.new() -> NewTexts { NewTexts { list: [], known: Map.new() } }
+
+pub fn NewTexts.find(texts: NewTexts, cell: rhumb_tile.Cell) -> Option<u64> { texts.known.get_cloned(TextKey.of(cell)) }
+
+/// The number of a text. A new one gets the next.
+pub fn NewTexts.number(mut texts: NewTexts, cell: rhumb_tile.Cell) -> u64 {
+    if texts.find(cell) is .Some(n) { return n }
+    let n = texts.list.len()
+    texts.list.push(cell)
+    texts.known.insert(TextKey.of(cell), n)
+    n
+}
+
+/// The texts in the columns of the tile above, numbered in the order they come up.
+pub fn texts_above(above: Option<view rhumb_tile.Tile>, source: rhumb_tile.Source) -> Map<u64, u64> {
+    let found: Map<u64, u64> = Map.new()
+    let .Some(tile) = above else { return found }
+    for layer in tile.layers {
+        let .Some(columns) = layer.columns_from(source) else { continue }
+        for column in columns.view_of() {
+            for cell in column.cells {
+                if cell is .Text(word) {
+                    if found.get_cloned(word) is .None { found.insert(word, found.len()) }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Adds a value to the texts of a lane, as JSON.
+pub fn push_json(mut out: Vec<u8>, cell: rhumb_tile.Cell, words: rhumb_tile.Words) fails { Unfit } {
+    if out.len() > 0 { out.push(',') }
+    match cell {
+        .Nothing => {}
+        .Text { word } => {
+            let text = std.json.encode<str>(words.text(word))
+            out.push_bytes(std.bytes.of_str(text))
+        }
+        .Number { value } => {
+            fits(value.is_finite(), "a number is not finite")?
+            let text: str = "$value"
+            let bytes = std.bytes.of_str(text).view_of()
+            // `5.0` says no more than `5`.
+            let whole = bytes.len() > 2 && bytes[bytes.len() - 2] == '.' && bytes[bytes.len() - 1] == '0'
+            out.push_bytes(if whole { bytes[..bytes.len() - 2] } else { bytes })
+        }
+        .Flag { value } => if value { out.push_bytes(b"true") } else { out.push_bytes(b"false") }
+    }
+}

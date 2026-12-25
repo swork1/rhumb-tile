@@ -1,0 +1,159 @@
+/// Writes the properties of a layer, column by column (section 8 of the spec).
+namespace rhumb_tile_writer
+
+/// Where the columns of a layer come from, and what they can build on.
+pub struct ColumnsAbove {
+    /// The layer above, when this layer grows.
+    pub layer: Option<view rhumb_tile.Layer>,
+    /// For each feature, the feature above that it goes on from.
+    pub parents: Vec<Option<u64>>,
+    /// The texts of the tile above; see [[texts_above]].
+    pub texts: view Map<u64, u64>,
+}
+
+struct ColumnWriter {
+    recent: Vec<Vec<TextRef>>,
+    last_lent: i64,
+}
+
+/// Writes the columns that `layer` has for one part of a piece.
+pub fn write_columns(
+    mut out: Symbols, mut texts: NewTexts, words: rhumb_tile.Words, source: rhumb_tile.Source, layer: rhumb_tile.Layer, above: ColumnsAbove,
+) fails { Unfit } {
+    let .Some(columns) = layer.columns_from(source) else { return }
+    let old: Option<view Vec<rhumb_tile.Column>> = .None
+    if above.layer is .Some(over) { old = over.columns_from(source) }
+    let features = layer.shapes.features.len()
+    let reaches = layer.shapes.reaches(layer.extent)
+    let w = ColumnWriter { recent: Vec.filled(features, []), last_lent: -1 }
+    out.num(250, columns.len())?
+    let next: i64 = 0
+    let last_up: i64 = -1
+    for i in 0..columns.len() {
+        let column = columns.get_view(i) ?? fail Unfit { why: "no such column" }
+        fits(column.cells.len() == features, "a property does not have one value for each feature")?
+        let up: Option<u64> = .None
+        if old is .Some(list) { up = list.find_index({ c => c.name == column.name }) }
+        if above.layer is .Some(_) { out.num(276, if up is .Some(u) { 1 + folded(u.to_i64() - last_up - 1) } else { 0 })? }
+        let same: Vec<Option<bool>> = []
+        if up is .Some(u) {
+            last_up = u.to_i64()
+            if old is .Some(list) { same = same_as_parent(column.cells, above.parents, list[u].cells) }
+        } else {
+            let name = texts.number(.Text(column.name)).to_i64()
+            out.zig(251, name - next)?
+            next = name + 1
+        }
+        let done = write_stays(mut out, 270, same, 2)
+        let rows: Vec<u64> = []
+        for row in 0..features {
+            if done.len() == 0 || !done[row] { rows.push(row) }
+        }
+        if rows.len() == 0 { continue }
+        write_rows_with(mut out, columns.view_of()[..i + 1], rows)?
+        let some: Vec<u64> = []
+        for row in rows { if TextKey.of(column.cells[row]) != TextKey.of(.Nothing) { some.push(row) } }
+        w.values(mut out, mut texts, above, words, column, some, rows.len(), reaches)?
+    }
+}
+
+/// For each feature that has a parent, whether it has the same value.
+priv fn same_as_parent(cells: Vec<rhumb_tile.Cell>, parents: Vec<Option<u64>>, old: Vec<rhumb_tile.Cell>) -> Vec<Option<bool>> {
+    let same: Vec<Option<bool>> = []
+    for i in 0..cells.len() {
+        same.push(if parents[i] is .Some(p) { .Some(TextKey.of(cells[i]) == TextKey.of(old[p])) } else { .None })
+    }
+    same
+}
+
+/// Says which rows of the last column have a value at all.
+priv fn write_rows_with(mut out: Symbols, columns: [rhumb_tile.Column], rows: Vec<u64>) fails { Unfit } {
+    let mine = columns.len() - 1
+    let has: Vec<bool> = []
+    for row in rows { has.push(columns[mine].cells[row] != rhumb_tile.Cell.Nothing) }
+    if !has.contains(false) {
+        out.sym(252, 0)
+        return
+    }
+    for back in 0..mine {
+        let like = columns[mine - 1 - back].cells.view_of()
+        let same = true
+        for i in 0..rows.len() {
+            if (like[rows[i]] != rhumb_tile.Cell.Nothing) != has[i] {
+                same = false
+                break
+            }
+        }
+        if same {
+            out.sym(252, 1)
+            return out.num(253, back)?
+        }
+    }
+    out.sym(252, 2)
+    let on = false
+    let at: u64 = 0
+    while at < has.len() {
+        let start = at
+        while at < has.len() && has[at] == on { at += 1 }
+        out.num(if on { 254 } else { 255 }, at - start)?
+        on = !on
+    }
+}
+
+/// Writes the values in the way that takes the least room. `count` is how many rows there are, also without.
+priv fn ColumnWriter.values(
+    mut w: ColumnWriter, mut out: Symbols, mut texts: NewTexts, above: ColumnsAbove, words: rhumb_tile.Words,
+    column: rhumb_tile.Column, rows: Vec<u64>, count: u64, reaches: Vec<rhumb_tile.Reach>,
+) fails { Unfit } {
+    let keys: Vec<TextKey> = []
+    let numbers: Vec<f64> = []
+    for row in rows {
+        keys.push(TextKey.of(column.cells[row]))
+        if column.cells[row] is .Number(value) {
+            fits(value.is_finite(), "a number is not finite")?
+            numbers.push(value)
+        }
+    }
+    let sorted = keys.clone()
+    sorted.sort_by { a, b => a.kind.cmp(b.kind).then(a.bits.cmp(b.bits)) }
+    let kinds: u64 = 0
+    for i in 0..sorted.len() { if i == 0 || sorted[i] != sorted[i - 1] { kinds += 1 } }
+    if kinds > 2 && numbers.len() == rows.len() {
+        let as_texts = text_bits(keys, numbers)?
+        if as_decimals(numbers)? is .Some(sent) {
+            if sent.bits < as_texts { return out.append(sent.symbols) }
+        } else {
+            let mine: Vec<rhumb_tile.Reach> = []
+            for row in rows { mine.push(reaches[row]) }
+            let sent = as_exact(numbers, mine)
+            if sent.bits < as_texts { return out.append(sent.symbols) }
+        }
+    }
+    let is_name = words.text(column.name).starts_with("name")
+    let style = text_style(kinds, count, is_name)
+    out.sym(256, style)
+    w.words(mut out, mut texts, above, style, column.cells, rows)?
+}
+
+/// About how many bits a column of numbers takes as texts, the texts themselves included.
+priv fn text_bits(keys: Vec<TextKey>, numbers: Vec<f64>) -> f64 fails { Unfit } {
+    let own: Map<TextKey, u64> = Map.new()
+    let s = Symbols.new()
+    let bits: f64 = 0.0
+    for i in 0..keys.len() {
+        let found = own.get_cloned(keys[i])
+        if found is .None {
+            own.insert(keys[i], own.len())
+            let text: str = "${numbers[i]}"
+            bits += 3.0 + 3.5 * text.len().to_f64()
+        }
+        s.num(0, if i > 0 && keys[i - 1] == keys[i] { 1 } else if found is .Some(at) { 4 + at } else { 0 })?
+    }
+    bits + s.rough_bits()
+}
+
+/// Which of the seven styles suits a column with this many different values.
+priv fn text_style(kinds: u64, count: u64, is_name: bool) -> u64 {
+    if kinds < 2 { 0 } else if kinds < 5 { 1 } else if kinds < 17 { 2 } else if kinds < 65 { 3 }
+        else if kinds * 2 < count { 4 } else if is_name || kinds * 4 > count * 3 { 5 } else { 6 }
+}

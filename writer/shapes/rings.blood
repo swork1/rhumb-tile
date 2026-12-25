@@ -1,0 +1,57 @@
+/// Which rings of an area are outlines, and which are holes.
+namespace rhumb_tile_writer
+
+/// Viewers draw no more rings than this in one shape: the outline and its largest holes.
+const RINGS_MOST: u64 = 500
+
+struct Ring {
+    part: u64,
+    size: i64,
+}
+
+/// What each part is. In an area, rings that go the same way round as the first are outlines. The others are
+/// holes in the outline before them. This is how viewers of vector tiles see it.
+pub fn roles_of(shapes: rhumb_tile.Shapes) -> Vec<rhumb_tile.Role> {
+    let roles: Vec<rhumb_tile.Role> = Vec.filled(shapes.parts.len(), .Outline)
+    for feature in shapes.features {
+        if feature.kind != rhumb_tile.AREA || feature.parts.len() < 2 { continue }
+        let first: i64 = 0
+        let holes: Vec<Ring> = []
+        for part in feature.parts.start..feature.parts.end {
+            let size = twice_size(shapes.points_of(shapes.parts[part]))
+            if size == 0 {
+                roles[part] = .LeftOut
+                continue
+            }
+            if first == 0 { first = size }
+            if (size < 0) == (first < 0) {
+                leave_out_small(mut roles, holes)
+                holes = []
+            } else {
+                roles[part] = .Hole
+                holes.push(Ring { part, size: size.abs() })
+            }
+        }
+        leave_out_small(mut roles, holes)
+    }
+    roles
+}
+
+priv fn leave_out_small(mut roles: Vec<rhumb_tile.Role>, holes: Vec<Ring>) {
+    if holes.len() < RINGS_MOST { return }
+    let order: Vec<u64> = []
+    for i in 0..holes.len() { order.push(i) }
+    order.sort_by { a, b => holes[b].size.cmp(holes[a].size).then(a.cmp(b)) }
+    for i in RINGS_MOST - 1..order.len() { roles[holes[order[i]].part] = .LeftOut }
+}
+
+/// Twice the size of a ring. Its sign says which way round it goes.
+priv fn twice_size(points: [rhumb_tile.Point]) -> i64 {
+    let sum: i64 = 0
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        sum += (a.x - b.x) * (a.y + b.y)
+    }
+    sum
+}

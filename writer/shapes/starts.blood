@@ -1,0 +1,83 @@
+/// Where parts begin: four ways to say it (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// The start mode that takes the least room for these shapes.
+pub fn best_start_mode(shapes: rhumb_tile.Shapes, lowest: rhumb_tile.Point) -> u64 fails { Unfit } {
+    let best: u64 = 0
+    let least = starts_cost(shapes, lowest, 0)?
+    for mode in 1..3 {
+        let cost = starts_cost(shapes, lowest, mode)?
+        if cost < least {
+            best = mode
+            least = cost
+        }
+    }
+    if path_cost(shapes, lowest)? is .Some(cost) {
+        if cost < least { best = 3 }
+    }
+    best
+}
+
+priv fn starts_cost(shapes: rhumb_tile.Shapes, lowest: rhumb_tile.Point, mode: u64) -> f64 fails { Unfit } {
+    let s = Symbols.new()
+    let from = if mode == 2 { lowest } else { rhumb_tile.Point { x: 0, y: 0 } }
+    for part in shapes.parts {
+        if part.points.len() == 0 { continue }
+        let start = shapes.points[part.points.start]
+        if mode == 2 {
+            s.num(0, (start.x - from.x).to_u64())?
+            s.num(1, (start.y - from.y).to_u64())?
+        } else {
+            s.zig(0, start.x - from.x)?
+            s.zig(1, start.y - from.y)?
+            from = if mode == 1 { start } else { shapes.points[part.points.end - 1] }
+        }
+    }
+    s.rough_bits()
+}
+
+/// What mode 3 costs. It is only for single points that lie in the order of the path.
+priv fn path_cost(shapes: rhumb_tile.Shapes, lowest: rhumb_tile.Point) -> Option<f64> fails { Unfit } {
+    if shapes.features.len() == 0 { return .None }
+    let s = Symbols.new()
+    let last: u64 = 0
+    for feature in shapes.features {
+        if feature.kind != rhumb_tile.POINT || feature.parts.len() != 1 { return .None }
+        let points = shapes.parts[feature.parts.start].points
+        if points.len() != 1 { return .None }
+        let .Some(place) = path_place(shapes.points[points.start], lowest) else { return .None }
+        if place < last { return .None }
+        s.num(0, place - last)?
+        last = place
+    }
+    .Some(s.rough_bits())
+}
+
+/// How far along the path a point is. The path zigzags through ever smaller squares.
+priv fn path_place(p: rhumb_tile.Point, lowest: rhumb_tile.Point) -> Option<u64> {
+    let x = (p.x - lowest.x).to_u64()
+    let y = (p.y - lowest.y).to_u64()
+    if x > 65535 || y > 65535 { return .None }
+    let place: u64 = 0
+    for i in 0..16 { place |= (x >> i & 1) << 2 * i | (y >> i & 1) << 2 * i + 1 }
+    .Some(place)
+}
+
+pub fn ShapeWriter.first_point(mut w: ShapeWriter, p: rhumb_tile.Point) fails { Unfit } {
+    let low = w.head.lowest
+    let mode = w.head.start_mode
+    if mode == 2 {
+        w.out.num(40, (p.x - low.x).to_u64())?
+        w.out.num(41, (p.y - low.y).to_u64())?
+    } else if mode == 3 {
+        // This mode is only chosen when every point is on the path.
+        let place = path_place(p, low).unwrap_or(w.path)
+        w.out.num(40, place - w.path)?
+        w.path = place
+    } else {
+        let dx = p.x - w.at.x
+        w.out.zig(44 + mode * 44 + w.kind * 11 + w.start_class, dx)?
+        w.start_class = rhumb_tile.size_class(dx, 10)
+        w.out.zig(132 + mode * 33 + (if w.kind > 1 { w.kind - 1 } else { 0 }) * 11 + w.start_class, p.y - w.at.y)?
+    }
+}

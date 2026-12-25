@@ -1,0 +1,126 @@
+namespace rhumb_tile_writer
+
+struct Drawing {
+    shapes: rhumb_tile.Shapes,
+}
+
+fn Drawing.new() -> Drawing { Drawing { shapes: rhumb_tile.Shapes.new() } }
+
+fn Drawing.add(mut d: Drawing, kind: u64, parts: Vec<Vec<(i64, i64)>>, open: bool) {
+    let first = d.shapes.parts.len()
+    for part in parts {
+        let start = d.shapes.points.len()
+        for p in part { d.shapes.points.push(rhumb_tile.Point { x: p.0, y: p.1 }) }
+        let points = rhumb_tile.Run { start, end: d.shapes.points.len() }
+        d.shapes.parts.push(rhumb_tile.Part { points, closed: kind == rhumb_tile.AREA && !open, role: .Outline })
+    }
+    d.shapes.features.push(rhumb_tile.Feature {
+        kind, parts: rhumb_tile.Run { start: first, end: d.shapes.parts.len() },
+        triangles: rhumb_tile.Run { start: 0, end: 0 }, parent: .None,
+    })
+}
+
+/// Packs the shapes, reads them back, and says whether they are the same.
+fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails { rhumb_tile.Bad } {
+    let counts = Counts.new()
+    counts.add(written.symbols, .Shapes)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    let packed = learned.pack_stream(written.symbols, .Shapes)
+    let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.shapes, tables.shape_uses)?
+    let s = rhumb_tile.Stream.start(move head, tables.shapes, packed.body, 0)?
+    let back = rhumb_tile.read_shapes(mut s, written.head, rhumb_tile.AboveParts.none())?
+    s.done()?
+    let roles = roles_of(shapes)
+    if back.points != shapes.points || back.parts.len() != shapes.parts.len() || back.features.len() != shapes.features.len() { return false }
+    for i in 0..shapes.parts.len() {
+        let (a, b) = (back.parts[i], shapes.parts[i])
+        if a.points != b.points || a.closed != b.closed || a.role != roles[i] { return false }
+    }
+    for i in 0..shapes.features.len() {
+        let (a, b) = (back.features[i], shapes.features[i])
+        if a.kind != b.kind || a.parts != b.parts { return false }
+    }
+    true
+}
+
+/// A line of `count` points that wanders about, with steps of at most `step`.
+fn wander(mut x: u64, count: u64, step: u64) -> Vec<(i64, i64)> {
+    let points: Vec<(i64, i64)> = []
+    let at = ((next(mut x) % 4096).to_i64(), (next(mut x) % 4096).to_i64())
+    for _ in 0..count {
+        points.push(at)
+        let dx = (next(mut x) % (2 * step + 1)).to_i64() - step.to_i64()
+        let dy = (next(mut x) % (2 * step + 1)).to_i64() - step.to_i64()
+        at = (at.0 + dx, at.1 + dy)
+    }
+    points
+}
+
+test "points, lines, areas and features without a type come back" {
+    for seed in 1..20 {
+        let x = seed
+        let d = Drawing.new()
+        for _ in 0..40 {
+            let kind = next(mut x) % 4
+            let parts: Vec<Vec<(i64, i64)>> = []
+            for _ in 0..next(mut x) % 4 {
+                let count = next(mut x) % 12
+                let step = 1 << next(mut x) % (if seed % 5 == 0 { 20 } else { 9 })
+                parts.push(wander(mut x, count, step))
+            }
+            d.add(kind, parts, seed % 3 == 0 && next(mut x) % 2 == 0)
+        }
+        let written = write_shapes(d.shapes, 4096)?
+        assert written.head.wide == (seed % 5 == 0)
+        assert comes_back(written, d.shapes)?
+    }
+}
+
+test "each way to start is used where it is smallest, and comes back" {
+    let near = Drawing.new()
+    let scattered = Drawing.new()
+    let on_path = Drawing.new()
+    let x: u64 = 5
+    for i in 0..60 {
+        near.add(2, [[(2000 + (i * 40).to_i64(), 9), (2040 + (i * 40).to_i64(), 9)]], false)
+        scattered.add(1, [[(3000 + (next(mut x) % 90).to_i64(), 3000 + (next(mut x) % 90).to_i64())]], false)
+        on_path.add(1, [[((i % 8 & 1 | (i / 4 & 1) << 1 | (i / 16 & 1) << 2).to_i64() * 8, ((i / 2 & 1) | (i / 8 & 1) << 1 | (i / 32 & 1) << 2).to_i64() * 8)]], false)
+    }
+    let first = write_shapes(near.shapes, 4096)?
+    let second = write_shapes(scattered.shapes, 4096)?
+    let third = write_shapes(on_path.shapes, 4096)?
+    assert first.head.start_mode < 2 && second.head.start_mode == 2 && third.head.start_mode == 3
+    assert comes_back(first, near.shapes)? && comes_back(second, scattered.shapes)? && comes_back(third, on_path.shapes)?
+}
+
+test "a border that two areas share is sent once" {
+    let x: u64 = 77
+    let border = wander(mut x, 60, 30)
+    let left = border.clone()
+    left.push((-500, 3000))
+    let right: Vec<(i64, i64)> = [(6000, 3000)]
+    for i in 0..border.len() { right.push(border[border.len() - 1 - i]) }
+    let d = Drawing.new()
+    d.add(3, [left], false)
+    d.add(3, [right], false)
+    let written = write_shapes(d.shapes, 4096)?
+    assert written.head.repeats
+    assert comes_back(written, d.shapes)?
+}
+
+test "rings that turn the other way are holes, and rings without a size are left out" {
+    let d = Drawing.new()
+    d.add(3, [
+        [(0, 0), (100, 0), (100, 100), (0, 100)], [(10, 10), (10, 20), (20, 20)], [(5, 5), (6, 6)],
+        [(200, 0), (300, 0), (300, 100)],
+    ], false)
+    assert roles_of(d.shapes) == [.Outline, .Hole, .LeftOut, .Outline]
+    assert comes_back(write_shapes(d.shapes, 4096)?, d.shapes)?
+}
+
+test "a point beyond 2^24 is refused" {
+    let d = Drawing.new()
+    d.add(1, [[(16777217, 0)]], false)
+    assert (try write_shapes(d.shapes, 4096)).ok() is .None
+}

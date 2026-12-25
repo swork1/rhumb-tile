@@ -99,19 +99,36 @@ priv fn ShapeReader.step(r: ShapeReader, mut repeat: Repeat) -> Point {
     r.out.round_point(repeat.part, repeat.index)
 }
 
-/// A move, told from the one before it (`last`), and for areas also from the one before that.
-pub fn next_move(mut s: Stream, area: u64, last: Point, before: Option<Point>) -> Point fails { Bad } {
+/// Which way a move went. The next one is turned with it, so that "straight on" looks alike in every direction.
+@derive(Copy)
+pub struct Heading {
+    /// It went more up or down than sideways.
+    pub steep: bool,
+    /// How long it was: 0 to 9.
+    pub size: u64,
+    /// 0 for straight, 3 for the most slanted.
+    pub slope: u64,
+}
+
+pub fn Heading.of(last: Point) -> Heading {
     let steep = last.y.abs() > last.x.abs()
     let long = if steep { last.y.abs() } else { last.x.abs() }
     let short = if steep { last.x.abs() } else { last.y.abs() }
     let slope: u64 = if short == 0 { 0 } else if 4 * short < long { 1 } else if 2 * short < long { 2 } else { 3 }
-    let first = s.sym(222 + area * 40 + size_class(long, 9) * 4 + slope)?
+    Heading { steep, size: size_class(long, 9), slope }
+}
+
+/// A move, told from the one before it (`last`), and for areas also from the one before that.
+pub fn next_move(mut s: Stream, area: u64, last: Point, before: Option<Point>) -> Point fails { Bad } {
+    let heading = Heading.of(last)
+    let steep = heading.steep
+    let first = s.sym(222 + area * 40 + heading.size * 4 + heading.slope)?
     if before is .Some(b) && first >= 240 && first <= 248 {
         let nine = (first - 240).to_i64()
         return Point { x: nine / 3 - 1 - b.x, y: nine % 3 - 1 - b.y }
     }
     let u = zigzag(s.finish(first)?)
-    let w = s.zig(302 + area * 80 + size_class(u, 9) * 8 + (if u < 0 { 4 } else { 0 }) + slope)?
+    let w = s.zig(302 + area * 80 + size_class(u, 9) * 8 + (if u < 0 { 4 } else { 0 }) + heading.slope)?
     if last.x < 0 && steep { w = - w }
     if last.y < 0 && steep { u = - u }
     if last.x < 0 && !steep { u = - u }

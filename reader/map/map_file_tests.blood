@@ -39,8 +39,9 @@ test "a map file says where its pieces are" {
     let bytes = tiny()
     assert bytes.len() == 297
     let file = MapFile.open(bytes)?
-    assert file.tops == [Place { z: 0, x: 0, y: 0 }]
-    let at = file.find(Piece { place: file.tops[0], grows: false })? ?? fail Bad { why: "no piece" }
+    let places = file.first_places()?
+    assert places == [Place { z: 0, x: 0, y: 0 }]
+    let at = file.find(Piece { place: places[0], grows: false })? ?? fail Bad { why: "no piece" }
     assert at.drawing == Range { start: 210, end: 276 }
     assert at.other == Range { start: 276, end: 297 }
     assert file.find(Piece { place: Place { z: 1, x: 0, y: 0 }, grows: false })? is .None

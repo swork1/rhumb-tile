@@ -1,0 +1,61 @@
+/// A piece, as far as it was read (section 4 of the spec).
+namespace rhumb_tile
+
+pub struct ReadPiece {
+    pub at: Where,
+    /// The CRC-32 of its drawing half.
+    pub sum: u64,
+    pub lanes: Vec<Lane>,
+    /// The language parts that were not read; `.None` when the other half was not read either.
+    pub speech: Option<Vec<SpeechPart>>,
+}
+
+/// Reads the drawing half. `above` is the number of the piece with the tile that a growth piece builds on.
+pub fn ReadPiece.start(
+    file: MapFile, mut words: Words, piece: Piece, at: Where, parts: DrawingParts, pieces: Vec<ReadPiece>, above: Option<u64>,
+) -> ReadPiece fails { Bad } {
+    let lanes: Vec<Lane> = []
+    for i in 0..parts.lanes.len() {
+        let over: Option<view Tile> = .None
+        if above is .Some(number) { over = pieces[number].lanes[i].tile(piece.place.above(1)) }
+        lanes.push(read_lane(file, mut words, piece, parts.lanes[i], over)?)
+    }
+    check_lanes(lanes)?
+    ReadPiece { at, sum: parts.sum, lanes, speech: .None }
+}
+
+/// Adds the other half or a language part to the lanes of a piece. `above` is as in [[ReadPiece.start]].
+pub fn read_part(
+    file: MapFile, mut words: Words, pieces: Vec<ReadPiece>, mut lanes: Vec<Lane>, piece: Piece, source: Source, parts: Vec<Range>, above: Option<u64>,
+) fails { Bad } {
+    for i in 0..parts.len() {
+        let over: Option<view Tile> = .None
+        if above is .Some(number) { over = pieces[number].lanes[i].tile(piece.place.above(1)) }
+        lanes[i].read_part(file, mut words, source, parts[i], over)?
+    }
+}
+
+/// Whether a wanted part was not read yet.
+pub fn ReadPiece.lacks(p: ReadPiece, wanted: Wanted) -> bool {
+    if p.speech is .Some(left) { return left.any({ part => wanted.languages.contains(part.language) }) }
+    !wanted.only_drawing()
+}
+
+/// All lanes must have the same places and tiles, and no layer may be in two of them.
+priv fn check_lanes(lanes: Vec<Lane>) fails { Bad } {
+    let first = lanes.get_view(0) ?? fail Bad { why: "no lanes" }
+    for n in 1..lanes.len() {
+        need(lanes[n].spots.len() == first.spots.len(), "lanes do not agree on the places below")?
+        for i in 0..first.spots.len() {
+            let (a, b) = (first.spots[i], lanes[n].spots[i])
+            need(a.some == b.some && a.place == b.place, "lanes do not agree on the places below")?
+            need(a.tile == b.tile, "a lane lacks a tile")?
+        }
+    }
+    for t in 0..first.tiles.len() {
+        let names: Vec<u64> = []
+        for lane in lanes { for layer in lane.tiles[t].layers { names.push(layer.name) } }
+        names.sort()
+        for i in 1..names.len() { need(names[i - 1] != names[i], "a layer is in two lanes")? }
+    }
+}

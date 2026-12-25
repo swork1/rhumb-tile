@@ -2,6 +2,8 @@
 namespace rhumb_tile
 
 pub const HALF_MOST: u64 = 1 << 26
+/// For a file of which only the start is here. No part may lie further.
+const NO_END: u64 = 1 << 53
 
 /// A place at a landing zoom on its own, or what a band adds to the tile above its top place.
 @derive(Copy, Eq, Show)
@@ -21,60 +23,153 @@ pub struct Where {
     pub speech: Range,
 }
 
+/// A part of the file that was given on its own.
+priv struct Given {
+    at: Range,
+    bytes: Vec<u8>,
+}
+
 pub struct MapFile {
-    pub bytes: [u8],
+    /// The whole file, or its start.
+    bytes: [u8],
+    /// Other parts, until they are read.
+    given: Vec<Given>,
     pub about: Description,
     pub tables: Tables,
-    /// The places at the first zoom.
-    pub tops: Vec<Place>,
+    /// The places at the first zoom, once the root page was read.
+    tops: Option<Vec<Place>>,
     pieces: std.BTreeMap<u64, Where>,
     /// The pages below those that were read, by place; `.None` once a page is read itself.
     pages: std.BTreeMap<u64, Option<Range>>,
     head: FileHead,
+    /// Where the file ends, or [[NO_END]].
+    end: u64,
 }
 
+/// Opens the whole file.
 pub fn MapFile.open(bytes: [u8]) -> MapFile fails { Bad } {
     let head = FileHead.read(bytes)?
     need(head.other.end <= bytes.len(), "file ends early")?
-    let about = Description.read(bytes[head.description.start..head.description.end])?
-    need(about.languages.len() > 0 || head.other.end == bytes.len(), "bytes after the other halves")?
-    let file = MapFile {
-        bytes, about, tables: Tables.read(bytes[head.tables.start..head.tables.end])?,
-        tops: [], pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head,
-    }
-    let first = file.about.min
-    file.read_page(head.root, first, .None)?
+    let file = MapFile.start(bytes, head, bytes.len())?
+    need(file.about.languages.len() > 0 || head.other.end == bytes.len(), "bytes after the other halves")?
+    let _ = file.missing_root()?
     file
 }
 
+/// Opens a file from its first bytes, at least up to the end of the tables.
+pub fn MapFile.open_start(bytes: [u8]) -> MapFile fails { Bad } {
+    let head = FileHead.read(bytes)?
+    need(head.tables.end <= bytes.len(), "file ends early")?
+    MapFile.start(bytes, head, NO_END)?
+}
+
+priv fn MapFile.start(bytes: [u8], head: FileHead, end: u64) -> MapFile fails { Bad } {
+    MapFile {
+        bytes, about: Description.read(bytes[head.description.start..head.description.end])?,
+        tables: Tables.read(bytes[head.tables.start..head.tables.end])?, given: [],
+        tops: .None, pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head, end,
+    }
+}
+
+/// Whether a part of the file is here.
+pub fn MapFile.has(file: MapFile, at: Range) -> bool {
+    at.end <= file.bytes.len() || file.given.any({ g => g.at.start <= at.start && at.end <= g.at.end })
+}
+
 /// The bytes of a part of the file.
-pub fn MapFile.part(file: MapFile, at: Range) -> [u8] { file.bytes[at.start..at.end] }
+pub fn MapFile.part(file: MapFile, at: Range) -> [u8] from { file } fails { Bad } {
+    if at.end <= file.bytes.len() { return file.bytes[at.start..at.end] }
+    for g in file.given {
+        if g.at.start <= at.start && at.end <= g.at.end { return g.bytes[at.start - g.at.start..at.end - g.at.start] }
+    }
+    fail Bad { why: "a part of the file was not given" }
+}
+
+/// Takes the bytes of a part that is not here.
+pub fn MapFile.give(mut file: MapFile, at: Range, move bytes: Vec<u8>) fails { Bad } {
+    need(at.start <= at.end && bytes.len() == at.len(), "a part of the file with another length")?
+    file.forget(at)
+    file.given.push(Given { at, bytes })
+}
+
+/// Lets go of a part that was read.
+pub fn MapFile.forget(mut file: MapFile, at: Range) { file.given.retain({ g => g.at != at }) }
+
+/// Adds a part to the list if it is not here.
+pub fn MapFile.add_missing(file: MapFile, mut list: Vec<Range>, at: Range) { if !file.has(at) { list.push(at) } }
+
+/// The places at the first zoom.
+pub fn MapFile.first_places(mut file: MapFile) -> Vec<Place> fails { Bad } {
+    let _ = file.missing_root()?
+    file.tops.clone() ?? fail Bad { why: "a part of the file was not given" }
+}
 
 /// Where a piece is, or `.None` when the map is empty there. Reads the pages on the way.
 pub fn MapFile.find(mut file: MapFile, piece: Piece) -> Option<Where> fails { Bad } {
+    need(file.missing_page(piece)? is .None, "a part of the file was not given")?
+    file.pieces.get_cloned(piece.key())
+}
+
+/// The first page on the way to a piece that is not here. Reads those that are.
+pub fn MapFile.missing_page(mut file: MapFile, piece: Piece) -> Option<Range> fails { Bad } {
+    if file.missing_root()? is .Some(root) { return .Some(root) }
     for i in 0..file.about.splits.len() {
         let split = file.about.splits[i]
         if split > piece.place.z { break }
         let place = piece.place.above(piece.place.z - split)
         let .Some(page) = file.pages.get_cloned(place.key()) else { return .None }
         if page is .Some(range) {
+            if !file.has(range) { return page }
             // Only after it was read: a broken page must not look like an empty one the next time.
             file.read_page(range, split, .Some(place))?
             file.pages.insert(place.key(), .None)
         }
     }
-    file.pieces.get_cloned(piece.key())
+    .None
+}
+
+/// Reads the root page, or says where it is when it is not here.
+priv fn MapFile.missing_root(mut file: MapFile) -> Option<Range> fails { Bad } {
+    if file.tops is .Some(_) { return .None }
+    let root = file.head.root
+    if !file.has(root) { return .Some(root) }
+    let first = file.about.min
+    file.read_page(root, first, .None)?
+    .None
 }
 
 /// Reads one page: the root page, or the one for `top`.
-priv fn MapFile.read_page(mut file: MapFile, page: Range, zoom: u64, top: Option<Place>) fails { Bad } {
-    need(page.len() <= PAGE_MOST, "page too long")?
+priv fn MapFile.read_page(mut file: MapFile, at: Range, zoom: u64, top: Option<Place>) fails { Bad } {
+    let Page { tops, found, under, pages } = file.look_at_page(at, zoom, top)?
+    for piece in found {
+        need(!file.pieces.contains(piece.key), "piece listed twice")?
+        file.pieces.insert(piece.key, piece.at)
+    }
+    for i in 0..under.len() {
+        need(!file.pages.contains(under[i].key()), "page listed twice")?
+        file.pages.insert(under[i].key(), .Some(pages[i]))
+    }
+    if top is .None { file.tops = .Some(tops) }
+    file.forget(at)
+}
+
+/// What a page says.
+priv struct Page {
+    tops: Vec<Place>,
+    found: Vec<FoundPiece>,
+    /// The places that have a page of their own, and where that is.
+    under: Vec<Place>,
+    pages: Vec<Range>,
+}
+
+priv fn MapFile.look_at_page(file: MapFile, at: Range, zoom: u64, top: Option<Place>) -> Page fails { Bad } {
+    need(at.len() <= PAGE_MOST, "page too long")?
     let last = file.about.deepest
     for split in file.about.splits { if split > zoom { last = std.num.min(last, split - 1) } }
     let walk = PageWalk {
-        b: Bytes.new(file.bytes[page.start..page.end]),
+        b: Bytes.new(file.part(at)?),
         at: [file.head.drawing.start, file.head.other.start, file.head.other.end],
-        ends: [file.head.drawing.end, file.head.other.end, file.bytes.len()],
+        ends: [file.head.drawing.end, file.head.other.end, file.end],
         kinds: if file.about.languages.len() > 0 { 3 } else { 2 },
         last, tops: [], found: [], under: [],
     }
@@ -89,15 +184,7 @@ priv fn MapFile.read_page(mut file: MapFile, page: Range, zoom: u64, top: Option
     }
     need(walk.b.left() == 0, "page too long")?
     let PageWalk { tops, found, under, .. } = walk
-    if top is .None { file.tops = tops }
-    for piece in found {
-        need(!file.pieces.contains(piece.key), "piece listed twice")?
-        file.pieces.insert(piece.key, piece.at)
-    }
-    for i in 0..under.len() {
-        need(!file.pages.contains(under[i].key()), "page listed twice")?
-        file.pages.insert(under[i].key(), .Some(pages[i]))
-    }
+    Page { tops, found, under, pages }
 }
 
 /// A page while it is read.

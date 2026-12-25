@@ -1,40 +1,61 @@
 /// Takes a piece apart into its lanes, and checks that its parts belong together (section 4 of the spec).
 namespace rhumb_tile
 
-pub struct PieceParts {
+/// What a drawing half begins with, and where its lanes are in the file.
+pub struct DrawingParts {
+    /// The CRC-32 of the half, which the other parts of the piece begin with.
+    pub sum: u64,
     /// The ids of the tiles at the last zoom of the piece, when growth pieces build on them.
     pub tile_ids: Option<Vec<u64>>,
     /// The id of the tile that a growth piece builds on; 0 for none.
     pub made_from: u64,
-    pub lanes: Vec<LaneParts>,
+    pub lanes: Vec<Range>,
+}
+
+pub struct OtherParts {
+    pub speech: Vec<SpeechPart>,
+    pub lanes: Vec<Range>,
+}
+
+/// A language part.
+@derive(Copy)
+pub struct SpeechPart {
+    /// The language, by its number in the description.
+    pub language: u64,
+    pub at: Range,
 }
 
 pub fn last_zoom(about: Description, piece: Piece) -> u64 {
     if piece.grows { about.band(piece.place.z).last } else { piece.place.z }
 }
 
-pub fn open_piece(file: MapFile, piece: Piece, at: Where) -> PieceParts fails { Bad } {
-    let drawing = file.part(at.drawing)
-    let sum = std.hash.crc32(drawing).to_u64()
-    let b = Bytes.new(drawing)
+pub fn open_drawing(file: MapFile, piece: Piece, at: Range) -> DrawingParts fails { Bad } {
+    let bytes = file.part(at)?
+    let b = Bytes.new(bytes)
     let tile_ids = read_tile_ids(mut b, file.about, piece)?
     let made_from: u64 = if piece.grows { b.u32()? } else { 0 }
-    let drawing_lanes = lane_ranges(mut b, file.about.lanes, at.drawing)?
+    DrawingParts { sum: std.hash.crc32(bytes).to_u64(), tile_ids, made_from, lanes: lane_ranges(mut b, file.about.lanes, at)? }
+}
 
-    b = Bytes.new(file.part(at.other))
+/// `sum` is that of the drawing half.
+pub fn open_other(file: MapFile, at: Where, sum: u64) -> OtherParts fails { Bad } {
+    let b = Bytes.new(file.part(at.other)?)
     need(b.u32()? == sum, "other half of another drawing half")?
     let speech = read_speech_list(mut b, file.about, at.speech)?
-    let other_lanes = lane_ranges(mut b, file.about.lanes, at.other)?
+    OtherParts { speech, lanes: lane_ranges(mut b, file.about.lanes, at.other)? }
+}
 
-    let lanes: Vec<LaneParts> = []
-    for i in 0..file.about.lanes { lanes.push(LaneParts { drawing: drawing_lanes[i], other: other_lanes[i], speech: [] }) }
-    for part in speech {
-        let c = Bytes.new(file.part(part.at))
-        need(c.u32()? == sum, "language part of another drawing half")?
-        let ranges = lane_ranges(mut c, file.about.lanes, part.at)?
-        for i in 0..ranges.len() { lanes[i].speech.push(SpeechPart { language: part.language, at: ranges[i] }) }
-    }
-    PieceParts { tile_ids, made_from, lanes }
+/// Where the language parts of a piece are, from its other half.
+pub fn speech_parts(file: MapFile, at: Where) -> Vec<SpeechPart> fails { Bad } {
+    let b = Bytes.new(file.part(at.other)?)
+    let _ = b.u32()?
+    read_speech_list(mut b, file.about, at.speech)?
+}
+
+pub fn open_language(file: MapFile, at: Range, sum: u64) -> Vec<Range> fails { Bad } {
+    let b = Bytes.new(file.part(at)?)
+    need(b.u32()? == sum, "language part of another drawing half")?
+    lane_ranges(mut b, file.about.lanes, at)?
 }
 
 /// The ids of the tiles at the last zoom, if growth pieces begin right after it.

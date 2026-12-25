@@ -1,0 +1,36 @@
+/// Reads a sample the way a viewer does that never has the whole file.
+namespace check_samples
+
+/// Reads every tile both ways from the start of the file and the parts that the map asks for: first only what it
+/// takes to draw, then the rest. Gives what is wrong, if anything.
+pub fn check_in_parts(bytes: [u8], right: RightTiles) -> Option<str> fails { rhumb_tile.Bad } {
+    let all = rhumb_tile.Map.open(bytes)?
+    let start = rhumb_tile.FileHead.read(bytes)?.tables.end
+    for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
+        let map = rhumb_tile.Map.open_start(bytes[..start])?
+        for place in all.places(way)? {
+            for wanted in [rhumb_tile.Wanted.drawing(), rhumb_tile.Wanted.everything(all.file.about)] {
+                map.wanted = wanted.clone()
+                give_needs(mut map, bytes, place, way)?
+                let _ = map.tile(place, way)?
+            }
+            let .Some(number) = map.tile(place, way)? else { continue }
+            let name: str = "${place.z}-${place.x}-${place.y}"
+            let .Some(at) = right.names.find_index({ n => n == name }) else { return .Some("tile $name should not be there") }
+            if difference(map.words, map.lanes(number), place, right.tiles[at]) is .Some(why) {
+                return .Some("tile $name is different: $why")
+            }
+        }
+    }
+    .None
+}
+
+/// Every turn needs what the turn before told: the pages from the first zoom down, the halves, then the languages.
+priv fn give_needs(mut map: rhumb_tile.Map, bytes: [u8], place: rhumb_tile.Place, way: rhumb_tile.Way) fails { rhumb_tile.Bad } {
+    for _ in 0..rhumb_tile.ZOOM_MOST {
+        let needed = map.needs(place, way)?
+        if needed.len() == 0 { return }
+        for at in needed { map.give(at, bytes[at.start..at.end].to_vec())? }
+    }
+    fail rhumb_tile.Bad { why: "a map always needs more" }
+}

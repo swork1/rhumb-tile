@@ -1,0 +1,198 @@
+/// A map: gives its tiles, and keeps the pieces it has read (sections 3 and 4 of the spec).
+namespace rhumb_tile
+
+/// How to get to a tile that is in the file twice.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    /// From the landing piece at its zoom, or else the closest one above it.
+    Landing
+    /// By growth, from the first zoom on.
+    Growth
+}
+
+pub struct Map {
+    pub file: MapFile,
+    pub words: Words,
+    /// Which parts to read: at first everything. After a change, [[Map.tile]] adds what a piece lacks.
+    pub wanted: Wanted,
+    pieces: Vec<ReadPiece>,
+    /// Which of these is for a piece and a way; `.None` when the map has no such piece.
+    numbers: std.BTreeMap<u64, Option<u64>>,
+    /// The ids of tiles by place and way, as the pieces that hold them say.
+    tile_ids: std.BTreeMap<u64, u64>,
+}
+
+/// Opens a map from the whole file.
+pub fn Map.open(bytes: [u8]) -> Map fails { Bad } {
+    let file = MapFile.open(bytes)?
+    let wanted = Wanted.everything(file.about)
+    Map { file, words: Words.new(), wanted, pieces: [], numbers: std.BTreeMap.new(), tile_ids: std.BTreeMap.new() }
+}
+
+/// Opens a map from its first bytes, at least up to the end of the tables; [[FileHead.read]] says where that is.
+/// [[Map.needs]] says which other bytes a tile needs, and [[Map.give]] takes them.
+pub fn Map.open_start(start: [u8]) -> Map fails { Bad } {
+    let file = MapFile.open_start(start)?
+    let wanted = Wanted.everything(file.about)
+    Map { file, words: Words.new(), wanted, pieces: [], numbers: std.BTreeMap.new(), tile_ids: std.BTreeMap.new() }
+}
+
+/// The parts of the file to give before [[Map.tile]] can read this tile. After giving them, ask again: a page or
+/// a half may say what else is needed. Nothing is needed once this is empty.
+pub fn Map.needs(mut map: Map, place: Place, way: Way) -> Vec<Range> fails { Bad } {
+    let needed: Vec<Range> = []
+    let wanted = map.wanted.clone()
+    map.add_needs(mut needed, place, way, wanted)?
+    needed
+}
+
+/// Gives the bytes of one range that [[Map.needs]] asked for. They are kept until they are read.
+pub fn Map.give(mut map: Map, at: Range, move bytes: Vec<u8>) fails { Bad } { map.file.give(at, move bytes)? }
+
+/// Reads the tile at a place. Gives the number of its piece for [[Map.lanes]], or `.None` when there is no tile.
+pub fn Map.tile(mut map: Map, place: Place, way: Way) -> Option<u64> fails { Bad } {
+    let wanted = map.wanted.clone()
+    map.tile_with(place, way, wanted)?
+}
+
+/// The lanes of a piece that was read. A tile is its layers in each lane, one lane after another.
+pub fn Map.lanes(map: Map, number: u64) -> [Lane] { map.pieces[number].lanes }
+
+/// Every place that has a tile at or under it, from the first zoom down. This reads the drawing halves of the
+/// whole map, so all of it must be there.
+pub fn Map.places(mut map: Map, way: Way) -> Vec<Place> fails { Bad } {
+    let places = map.file.first_places()?
+    let at: u64 = 0
+    while at < places.len() {
+        let place = places[at]
+        at += 1
+        if place.z == map.file.about.max { continue }
+        let piece = home(map.file.about, place, way)
+        let number = map.piece(piece, way, Wanted.drawing())? ?? fail Bad { why: "a place is missing" }
+        let first = map.pieces[number].lanes[0].spot(place) ?? fail Bad { why: "a place is missing" }
+        for q in 0..4 { if first.some >> q & 1 == 1 { places.push(place.below(q)) } }
+    }
+    places
+}
+
+/// The piece a tile is read from.
+priv fn home(about: Description, place: Place, way: Way) -> Piece {
+    let first = if place.z > about.min { about.band(place.z).first } else { place.z }
+    let lands = about.landing.contains(place.z) && !(way == Way.Growth && about.grows_at(first))
+    if lands { Piece { place, grows: false } } else { Piece { place: place.above(place.z - first), grows: true } }
+}
+
+priv fn with_way(key: u64, way: Way) -> u64 { key << 1 | (if way == Way.Growth { 1 } else { 0 }) }
+
+priv fn Map.can_have(map: Map, place: Place) -> bool {
+    place.is_real() && place.z >= map.file.about.min && place.z <= map.file.about.max
+}
+
+priv fn Map.tile_with(mut map: Map, place: Place, way: Way, wanted: Wanted) -> Option<u64> fails { Bad } {
+    if !map.can_have(place) { return .None }
+    let piece = home(map.file.about, place, way)
+    let .Some(number) = map.piece(piece, way, wanted)? else { return .None }
+    if map.pieces[number].lanes[0].tile(place) is .Some(_) { .Some(number) } else { .None }
+}
+
+priv fn Map.add_needs(mut map: Map, mut needed: Vec<Range>, place: Place, way: Way, wanted: Wanted) fails { Bad } {
+    if !map.can_have(place) { return }
+    let piece = home(map.file.about, place, way)
+    if map.file.missing_page(piece)? is .Some(page) {
+        if !needed.contains(page) { needed.push(page) }
+    } else {
+        let .Some(at) = map.file.find(piece)? else { return }
+        let number = map.numbers.get_cloned(with_way(piece.key(), way)) ?? .None
+        if number is .None { map.file.add_missing(mut needed, at.drawing) }
+        if !wanted.only_drawing() {
+            let speech: Option<Vec<SpeechPart>> = .None
+            if number is .Some(n) { speech = map.pieces[n].speech.clone() }
+            if speech is .None {
+                map.file.add_missing(mut needed, at.other)
+                if map.file.has(at.other) { speech = .Some(speech_parts(map.file, at)?) }
+            }
+            for part in speech ?? [] {
+                if wanted.languages.contains(part.language) { map.file.add_missing(mut needed, part.at) }
+            }
+        }
+    }
+    if piece.grows { map.add_needs(mut needed, piece.place.above(1), way, wanted)? }
+}
+
+/// Reads a piece as far as wanted, and first the pieces it builds on.
+priv fn Map.piece(mut map: Map, piece: Piece, way: Way, wanted: Wanted) -> Option<u64> fails { Bad } {
+    let key = with_way(piece.key(), way)
+    if !map.numbers.contains(key) {
+        let number = map.start_piece(piece, way)?
+        map.numbers.insert(key, number)
+    }
+    let .Some(number) = map.numbers.get_cloned(key) ?? .None else { return .None }
+    if map.pieces[number].lacks(wanted) { map.add_to_piece(number, piece, way, wanted)? }
+    .Some(number)
+}
+
+/// Reads the drawing half of a piece.
+priv fn Map.start_piece(mut map: Map, piece: Piece, way: Way) -> Option<u64> fails { Bad } {
+    let .Some(at) = map.file.find(piece)? else { return .None }
+    let above: Option<u64> = .None
+    let id: u64 = 0
+    if piece.grows { above = map.tile_with(piece.place.above(1), way, Wanted.drawing())? }
+    if above is .Some(_) { id = map.tile_ids.get_cloned(with_way(piece.place.above(1).key(), way)) ?? 0 }
+    let parts = open_drawing(map.file, piece, at.drawing)?
+    need(parts.made_from == id, "made from another tile above")?
+    let read = ReadPiece.start(map.file, mut map.words, piece, at, parts, map.pieces, above)?
+    if parts.tile_ids is .Some(ids) { map.keep_ids(piece, way, read.lanes[0], ids)? }
+    map.file.forget(at.drawing)
+    map.pieces.push(read)
+    .Some(map.pieces.len() - 1)
+}
+
+/// Reads the wanted parts that a piece lacks.
+priv fn Map.add_to_piece(mut map: Map, number: u64, piece: Piece, way: Way, wanted: Wanted) fails { Bad } {
+    let above: Option<u64> = .None
+    if piece.grows { above = map.tile_with(piece.place.above(1), way, wanted)? }
+    let at = map.pieces[number].at
+    let sum = map.pieces[number].sum
+    if map.pieces[number].speech is .None {
+        let parts = open_other(map.file, at, sum)?
+        map.add_part(number, piece, way, .Other, at.other, parts.lanes, above)?
+        map.pieces[number].speech = .Some(parts.speech)
+    }
+    let left: Vec<SpeechPart> = []
+    for part in map.pieces[number].speech.clone() ?? [] {
+        if wanted.languages.contains(part.language) {
+            let lanes = open_language(map.file, part.at, sum)?
+            map.add_part(number, piece, way, .Language(part.language), part.at, lanes, above)?
+        } else { left.push(part) }
+    }
+    map.pieces[number].speech = .Some(left)
+}
+
+/// Reads one part into the lanes of a piece. When it is broken, the piece is forgotten: no part of it may be shown.
+priv fn Map.add_part(
+    mut map: Map, number: u64, piece: Piece, way: Way, source: Source, at: Range, parts: Vec<Range>, above: Option<u64>,
+) fails { Bad } {
+    let key = with_way(piece.key(), way)
+    let lanes = std.mem.take(mut map.pieces[number].lanes)
+    let _ = map.numbers.remove(key)
+    read_part(map.file, mut map.words, map.pieces, mut lanes, piece, source, parts, above)?
+    map.pieces[number].lanes = lanes
+    map.numbers.insert(key, .Some(number))
+    map.file.forget(at)
+}
+
+/// Gives the tiles at the last zoom of a piece their ids.
+priv fn Map.keep_ids(mut map: Map, piece: Piece, way: Way, lane: Lane, ids: Vec<u64>) fails { Bad } {
+    let last = last_zoom(map.file.about, piece)
+    let other_way = if way == Way.Growth { Way.Landing } else { Way.Growth }
+    let used: u64 = 0
+    for tile in lane.tiles {
+        if tile.place.z != last { continue }
+        need(used < ids.len(), "not one id for each tile")?
+        let known = map.tile_ids.get_cloned(with_way(tile.place.key(), other_way)) ?? ids[used]
+        need(known == ids[used], "one tile with two ids")?
+        map.tile_ids.insert(with_way(tile.place.key(), way), ids[used])
+        used += 1
+    }
+    need(used == ids.len(), "not one id for each tile")?
+}

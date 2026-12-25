@@ -80,7 +80,10 @@ test "a map with every zoom whole comes back, with lanes and languages" {
     settings.lane_of = [LayerLane { layer: "water", lane: 1 }]
     settings.languages = ["de", "es"]
     settings.name = .Some("A \"map\"")
+    settings.credit = .Some("© Someone")
     let bytes = write_map(settings, words, some_tiles(0, 3, mut words))?
+    let about = rhumb_tile.Map.open(bytes)?.file.about.clone()
+    assert about.name == settings.name && about.credit == settings.credit && about.tables is .Some(_)
     assert map_comes_back(bytes, some_tiles(0, 3, mut words), words)?
 }
 
@@ -186,7 +189,7 @@ fn all_parts(bytes: [u8]) -> Vec<Vec<u8>> fails { rhumb_tile.Bad } {
         let piece = rhumb_tile.Piece { place, grows: false }
         let .Some(at) = map.file.find(piece)? else { continue }
         let all: Vec<u8> = []
-        for range in [at.drawing, at.other, at.speech] { all.push_bytes(map.file.part(range)) }
+        for range in [at.drawing, at.other, at.speech] { all.push_bytes(map.file.part(range)?) }
         parts.push(all)
     }
     parts

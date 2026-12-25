@@ -1,0 +1,20 @@
+/// Which parts of the pieces to read (section 3 of the spec).
+namespace rhumb_tile
+
+/// The drawing halves are always read.
+pub struct Wanted {
+    /// The other halves too: more properties, and the ids. Without them, every layer has no ids.
+    pub other: bool,
+    /// These language parts too, by their number in the description. They need the other halves.
+    pub languages: Vec<u64>,
+}
+
+pub fn Wanted.drawing() -> Wanted { Wanted { other: false, languages: [] } }
+
+pub fn Wanted.everything(about: Description) -> Wanted {
+    let languages: Vec<u64> = []
+    for i in 0..about.languages.len() { languages.push(i) }
+    Wanted { other: true, languages }
+}
+
+pub fn Wanted.only_drawing(w: Wanted) -> bool { !w.other && w.languages.len() == 0 }

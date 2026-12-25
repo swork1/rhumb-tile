@@ -21,6 +21,11 @@ pub struct Description {
     /// Landing zooms without a growth piece.
     pub fresh: Vec<u64>,
     pub languages: Vec<str>,
+    pub name: Option<str>,
+    /// What a viewer must show.
+    pub credit: Option<str>,
+    /// The tables id.
+    pub tables: Option<str>,
     /// The bands, one for each zoom after `min`.
     bands: Vec<Band>,
     /// The last zoom where any piece begins.
@@ -49,7 +54,10 @@ pub fn Description.read(text: [u8]) -> Description fails { Bad } {
     let deepest = min
     for z in landing { deepest = std.num.max(deepest, z) }
     for band in bands { deepest = std.num.max(deepest, band.first) }
-    Description { min, max, lanes, landing, splits, fresh, languages, bands, deepest }
+    Description {
+        min, max, lanes, landing, splits, fresh, languages, bands, deepest,
+        name: text_of(info.get_view("name")), credit: text_of(info.get_view("credit")), tables: text_of(info.get_view("tables")),
+    }
 }
 
 /// The band of a zoom after `min`.
@@ -69,6 +77,12 @@ priv fn bands_between(min: u64, max: u64, landing: Vec<u64>) -> Vec<Band> {
         first = z + 1
     }
     bands
+}
+
+priv fn text_of(v: Option<view std.json.Value>) -> Option<str> {
+    let .Some(given) = v else { return .None }
+    let .Str { value } = given else { return .None }
+    .Some(value.clone())
 }
 
 priv fn whole(v: Option<view std.json.Value>, low: u64, high: u64) -> Option<u64> {

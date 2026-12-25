@@ -15,7 +15,7 @@ deps: [
 
 Then run `blood pkg lock`. `caps: []` means that they cannot touch your files, the network, or anything else.
 
-## Read a map
+## Read a whole map
 
 ```blood
 fn count_features(file: [u8], place: rhumb_tile.Place) -> u64 fails { rhumb_tile.Bad } {
@@ -33,6 +33,28 @@ fn count_features(file: [u8], place: rhumb_tile.Place) -> u64 fails { rhumb_tile
 - A broken file gives a `Bad` that says why.
 - Names and texts are numbers. `map.words.text(number)` gives the text.
 - `map.places(.Landing)` lists the places that have a tile at or under them.
+- `map.file.about` is the description: the zooms, the name, and the `credit` that a viewer must show.
+
+## Read only what you need
+
+A viewer does not need the whole file. It opens the map from the first bytes, and the map says which other bytes a tile needs:
+
+```blood
+fn load(mut map: rhumb_tile.Map, place: rhumb_tile.Place) -> Option<u64> fails { rhumb_tile.Bad } {
+    while true {
+        let needed = map.needs(place, .Landing)?
+        if needed.len() == 0 { break }
+        for at in needed { map.give(at, download(at.start, at.end))? }
+    }
+    map.tile(place, .Landing)?
+}
+```
+
+- `download` is yours: it gets those bytes of the file, for example with a range request. Everything in one list can be downloaded at the same time.
+- Open the map with `rhumb_tile.Map.open_start(start)`. The first 16 KB are usually enough. `rhumb_tile.FileHead.read(start)?.tables.end` says how many bytes it takes at least.
+- `map.wanted` says which parts to read, at first everything. `map.wanted = rhumb_tile.Wanted.drawing()` reads only what the map is drawn from. Later, set `map.wanted.other = true` for the other properties and the ids, or `map.wanted.languages = [1]` for one language, and load the tile again: only what it lacks is needed.
+- `map.places` reads the whole map, so it does not work this way.
+- The map keeps every tile it has read. To free that memory, open it again.
 
 ## Write a map
 

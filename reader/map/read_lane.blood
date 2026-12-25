@@ -1,4 +1,4 @@
-/// Reads a lane from the drawing half, the other half and the language parts of a piece (sections 4 and 6 of the spec).
+/// Reads a lane from the parts of a piece (sections 4 and 6 of the spec).
 namespace rhumb_tile
 
 const EXTENT_MOST: u64 = 1 << 16
@@ -7,31 +7,23 @@ const LAYERS_MOST: u64 = 4096
 /// and so on. The spec allows more, and a reader to refuse what does not fit in memory.
 const ROOM: u64 = 1 << 26
 
-/// Where the parts of one lane are in the file.
-pub struct LaneParts {
-    pub drawing: Range,
-    pub other: Range,
-    /// One for each language part of the piece.
-    pub speech: Vec<SpeechPart>,
-}
-
-@derive(Copy)
-pub struct SpeechPart {
-    /// The language, by its number in the description.
-    pub language: u64,
-    pub at: Range,
-}
-
-/// `above` is this lane of the tile above the piece's own place, if there is one.
-pub fn read_lane(file: MapFile, mut words: Words, piece: Piece, parts: LaneParts, above: Option<view Tile>) -> Lane fails { Bad } {
-    let lane = Lane { spots: [], tiles: [] }
-    let room = lane.read_drawing(file, mut words, piece, file.part(parts.drawing), above)?
-    room = lane.read_other(file.tables, mut words, file.part(parts.other), above, room)?
-    for part in parts.speech {
-        room = lane.read_language(file.tables, mut words, part.language, file.part(part.at), above, room)?
-    }
+/// Reads a lane of the drawing half. `above` is this lane of the tile above the piece's own place, if there is one.
+pub fn read_lane(file: MapFile, mut words: Words, piece: Piece, at: Range, above: Option<view Tile>) -> Lane fails { Bad } {
+    let lane = Lane { spots: [], tiles: [], room: 0 }
+    lane.read_drawing(file, mut words, piece, file.part(at)?, above)?
     for tile in lane.tiles { for layer in tile.layers { check_names(layer)? } }
     lane
+}
+
+/// Adds the same lane of the other half or a language part.
+pub fn Lane.read_part(mut lane: Lane, file: MapFile, mut words: Words, source: Source, at: Range, above: Option<view Tile>) fails { Bad } {
+    let bytes = file.part(at)?
+    if source == Source.Other {
+        lane.read_other(file.tables, mut words, bytes, above)?
+    } else {
+        lane.read_language(file.tables, mut words, source, bytes, above)?
+    }
+    for tile in lane.tiles { for layer in tile.layers { check_names(layer)? } }
 }
 
 /// No property may come twice from one part of a piece, or from two parts.
@@ -79,7 +71,7 @@ priv fn read_layer_names(mut b: Bytes, mut words: Words) -> Vec<LayerName> fails
 }
 
 /// The drawing half: which places there are, their layers, shapes, and the properties to draw with.
-priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece: Piece, bytes: [u8], above: Option<view Tile>) -> u64 fails { Bad } {
+priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece: Piece, bytes: [u8], above: Option<view Tile>) fails { Bad } {
     let b = Bytes.new(bytes)
     let sizes = TextSizes.read(mut b)?
     let shapes_head = StreamHead.read(mut b, file.tables.shapes, file.tables.shape_uses)?
@@ -125,9 +117,8 @@ priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece
     need(used == cells.len(), "texts left over")?
     shapes.done()?
     facts.done()?
-    facts.room
+    lane.room = facts.room
 }
-
 
 /// What a tile says about its layers, before their shapes.
 priv fn read_heads(mut s: Stream, names: Vec<LayerName>, count: u64) -> Vec<Head> fails { Bad } {
@@ -188,7 +179,7 @@ priv fn read_tile(
 }
 
 /// The other half: the other properties, and the ids.
-priv fn Lane.read_other(mut lane: Lane, tables: Tables, mut words: Words, bytes: [u8], above: Option<view Tile>, room: u64) -> u64 fails { Bad } {
+priv fn Lane.read_other(mut lane: Lane, tables: Tables, mut words: Words, bytes: [u8], above: Option<view Tile>) fails { Bad } {
     let b = Bytes.new(bytes)
     let sizes = TextSizes.read(mut b)?
     let facts_head = StreamHead.read(mut b, tables.properties, tables.other_uses)?
@@ -197,9 +188,9 @@ priv fn Lane.read_other(mut lane: Lane, tables: Tables, mut words: Words, bytes:
     let facts_at = b.skip(facts_head.length)?
     let ids_at = b.skip(ids_head.length)?
     need(b.left() == 0, "lane too long")?
-    let facts = Stream.start(move facts_head, tables.properties, bytes[facts_at.start..facts_at.end], room)?
+    let facts = Stream.start(move facts_head, tables.properties, bytes[facts_at.start..facts_at.end], lane.room)?
     let ids = Stream.start(move ids_head, tables.properties, bytes[ids_at.start..ids_at.end], 0)?
-    lane.read_part(mut facts, .Other, cells, above)?
+    lane.read_columns_of(mut facts, .Other, cells, above)?
     for i in 0..lane.tiles.len() {
         for j in 0..lane.tiles[i].layers.len() {
             let over = lane.tile_above(lane.tiles[i].place, above)
@@ -208,7 +199,7 @@ priv fn Lane.read_other(mut lane: Lane, tables: Tables, mut words: Words, bytes:
         }
     }
     ids.done()?
-    facts.room
+    lane.room = facts.room
 }
 
 /// `top` is the tile above the first place of this lane.
@@ -217,20 +208,20 @@ priv fn Lane.tile_above(lane: Lane, place: Place, top: Option<view Tile>) -> Opt
 }
 
 /// The part of one language.
-priv fn Lane.read_language(mut lane: Lane, tables: Tables, mut words: Words, language: u64, bytes: [u8], above: Option<view Tile>, room: u64) -> u64 fails { Bad } {
+priv fn Lane.read_language(mut lane: Lane, tables: Tables, mut words: Words, source: Source, bytes: [u8], above: Option<view Tile>) fails { Bad } {
     let b = Bytes.new(bytes)
     let sizes = TextSizes.read(mut b)?
     let head = StreamHead.read(mut b, tables.properties, tables.other_uses)?
     let cells = sizes.read_texts(mut b, mut words)?
     let at = b.skip(head.length)?
     need(b.left() == 0, "lane too long")?
-    let facts = Stream.start(move head, tables.properties, bytes[at.start..at.end], room)?
-    lane.read_part(mut facts, .Language(language), cells, above)?
-    facts.room
+    let facts = Stream.start(move head, tables.properties, bytes[at.start..at.end], lane.room)?
+    lane.read_columns_of(mut facts, source, cells, above)?
+    lane.room = facts.room
 }
 
 /// The properties of the other half, or of one language, for every tile.
-priv fn Lane.read_part(mut lane: Lane, mut s: Stream, source: Source, cells: Vec<Cell>, above: Option<view Tile>) fails { Bad } {
+priv fn Lane.read_columns_of(mut lane: Lane, mut s: Stream, source: Source, cells: Vec<Cell>, above: Option<view Tile>) fails { Bad } {
     let used: u64 = 0
     for i in 0..lane.tiles.len() {
         let bring = s.num(292)?

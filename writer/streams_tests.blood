@@ -103,6 +103,11 @@ test "a stream names another table only where that saves space" {
     for i in 0..50 { swapped.sym(1, 100 + i % 4) }
     swapped.sym(2, 100)
     let packed = learned.pack_stream(swapped, .Shapes)
+    // One change: context 1, to the table that context 2 uses..
     assert packed.head[3] == 1 && packed.head.len() == 6
+    assert packed.head[4] == 1 && packed.head[5] == tables.shape_uses[2] && tables.shape_uses[1] != tables.shape_uses[2]
+    let alike = Symbols.new()
+    for i in 0..50 { alike.sym(1, i % 4) }
+    assert learned.pack_stream(alike, .Shapes).head[3] == 0
     assert same(packed, swapped, tables.shapes, tables.shape_uses)?
 }

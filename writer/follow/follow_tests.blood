@@ -74,6 +74,15 @@ test "a ring that starts at another point goes round the end of the one above" {
     above.add(3, [ring], false)
     below.add(3, [turned(large, 4)], false)
     assert followers(below, above, 0, 0)? == .Some(1)
+    // It starts at point 4 above and goes on past the last one: five steps without a new or a skipped point.
+    let follows = Follows.find(layer_of(below), layer_of(above), rhumb_tile.Place { z: 1, x: 0, y: 0 })
+    let out = write_shapes(below.shapes, 4096, follows)?.symbols
+    let (first, steps): (Vec<u8>, Vec<u8>) = ([], [])
+    for i in 0..out.symbols.len() {
+        if out.contexts[i] == 802 { first.push(out.symbols[i]) }
+        if out.contexts[i] >= 808 && out.contexts[i] < 988 { steps.push(out.symbols[i]) }
+    }
+    assert first == [4] && steps == [0, 0, 0, 0, 0]
 }
 
 test "only points with the same properties follow" {
@@ -97,4 +106,52 @@ test "a layer whose layer above is all elsewhere does not grow" {
     below.add(2, [[(10, 10), (300, 200)]], false)
     let follows = Follows.find(layer_of(below), layer_of(above), rhumb_tile.Place { z: 1, x: 1, y: 1 })
     assert !write_shapes(below.shapes, 4096, follows)?.head.grows
+}
+
+/// Why the reader refuses the shapes of a layer that `out` stands for.
+fn refused_shapes(head: rhumb_tile.Head, out: Symbols, above: Drawing) -> str {
+    try {
+        let _ = read_back(WrittenShapes { head, symbols: out.clone(), parents: [] }, rhumb_tile.AboveParts.from_layer(above.shapes, 4096, 0, 0))?
+        "it is fine"
+    } catch { rhumb_tile.Bad { why } => why }
+}
+
+test "parts that cannot follow, and points too far away, are refused" {
+    let above = Drawing.new()
+    above.add(2, [[(0, 0), (100, 0), (200, 0)]], false)
+    let head = write_shapes(above.shapes, 4096, Follows.nothing())?.head
+    head.grows = true
+    // A line of three points that follows the first part above from point 0. Next is the first step.
+    let line = Symbols.new()
+    for (context, symbol) in [(0u64, 2u64), (6, 1), (16, 3), (788, 1), (799, 0)] { line.sym(context, symbol) }
+    let started = line.clone()
+    for (context, symbol) in [(801u64, 0u64), (803, 0), (805, 4)] { started.sym(context, symbol) }
+    let out = line.clone()
+    out.sym(801, 3)
+    out.sym(803, 0)
+    assert refused_shapes(head, out, above) == "no such point"
+    out = started.clone()
+    out.sym(816, 3)
+    assert refused_shapes(head, out, above) == "past the end of the part above"
+    out = started.clone()
+    out.sym(816, 20)
+    assert refused_shapes(head, out, above) == "too many new points"
+    let dots = Drawing.new()
+    dots.add(1, [[(5, 5)]], false)
+    out = Symbols.new()
+    for (context, symbol) in [(0u64, 1u64), (5, 1), (12, 2), (786, 1), (798, 0)] { out.sym(context, symbol) }
+    assert refused_shapes(head, out, dots) == "only single points can follow"
+    // Lines on their own.
+    head.grows = false
+    let own = Symbols.new()
+    for (context, symbol) in [(0u64, 2u64), (6, 1), (16, 3)] { own.sym(context, symbol) }
+    out = own.clone()
+    head.start_mode = 0
+    out.zig(75, 40000)?
+    out.zig(153, 0)?
+    assert refused_shapes(head, out, above) == "point too far away"
+    out = own.clone()
+    head.start_mode = 3
+    out.num(40, 1 << 32)?
+    assert refused_shapes(head, out, above) == "path too long"
 }

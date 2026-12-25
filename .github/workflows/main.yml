@@ -1,0 +1,34 @@
+name: Main
+
+# Checks main again after a merge: two pull requests that pass on their own can still break each other.
+# A merge by a workflow starts no push event, so this runs when the workflow that merges is done.
+
+on:
+  workflow_run:
+    workflows: [Pull requests]
+    types: [completed]
+
+permissions: {}
+
+# One at a time, and none is dropped: a run after one that merged nothing must not replace it.
+concurrency:
+  group: main
+  queue: max
+
+env:
+  REPO_URL: https://github.com/${{ github.repository }}.git
+  STARTED: ${{ github.event.workflow_run.run_started_at }}
+
+jobs:
+  main:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check main, if that run merged something
+        run: |
+          git clone -q --branch main "$REPO_URL" .
+          if [ "$(git log -1 --format=%ct)" -lt "$(date -d "$STARTED" +%s)" ]; then
+            echo "Nothing new on main."
+            exit 0
+          fi
+          scripts/check.sh

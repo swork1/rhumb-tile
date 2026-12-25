@@ -9,7 +9,7 @@ Read only what the task needs.
 - **The format:** [SPEC.md](SPEC.md). [README.md](README.md) explains it with pictures.
 - **Samples:** [samples/README.md](samples/README.md) says what each file tests.
 - **The reader:** the library in `reader/` follows the spec. `check/` is the program that compares every sample with its right answers.
-- **The writer:** the library in `writer/`. Its tests read back what it wrote with the reader. It writes whole map files, but does not yet save space in growth: every tile there is stored in full.
+- **The writer:** the library in `writer/`. Its tests read back what it wrote with the reader.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.

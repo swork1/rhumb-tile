@@ -25,17 +25,22 @@ pub struct ShapeWriter {
     /// What the first point of the next part is told from.
     at: rhumb_tile.Point,
     sent: Map<u64, rhumb_tile.Sent>,
+    last_followed: i64,
+    /// Whether the part before followed one above: 1 or 0.
+    followed: u64,
+    parents: Vec<Option<u64>>,
 }
 
 /// Packs the shapes in the way that takes the least room. The roles, triangles and parents in `shapes` are
-/// not used: the first two are worked out here.
-pub fn write_shapes(shapes: rhumb_tile.Shapes, extent: i64) -> WrittenShapes fails { Unfit } {
+/// not used: they are worked out here. `follows` says what the layer above has to offer.
+pub fn write_shapes(shapes: rhumb_tile.Shapes, extent: i64, follows: Follows) -> WrittenShapes fails { Unfit } {
     let head = head_of(shapes, extent)?
+    head.grows = follows.above.parts.len() > 0
     let roles = roles_of(shapes)
-    let plain = write_with(shapes, roles, head)?
+    let plain = write_with(shapes, roles, head, follows)?
     if !shapes.features.any({ f => f.kind > rhumb_tile.POINT }) { return plain }
     head.repeats = true
-    let repeats = write_with(shapes, roles, head)?
+    let repeats = write_with(shapes, roles, head, follows)?
     if repeats.symbols.rough_bits() * REPEATS_PAY < plain.symbols.rough_bits() { repeats } else { plain }
 }
 
@@ -83,18 +88,20 @@ priv fn check_lists(shapes: rhumb_tile.Shapes) fails { Unfit } {
     fits(point == shapes.points.len(), "the points are not in order")?
 }
 
-priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, head: rhumb_tile.Head) -> WrittenShapes fails { Unfit } {
+priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, head: rhumb_tile.Head, follows: Follows) -> WrittenShapes fails { Unfit } {
     let origin = rhumb_tile.Point { x: 0, y: 0 }
     let w = ShapeWriter {
         head, out: Symbols.new(), kind: 0, length_class: 0, start_class: 9, path: 0, at: origin, sent: Map.new(),
+        last_followed: -1, followed: 0, parents: [],
     }
-    for feature in shapes.features { w.feature(shapes, roles, feature)? }
-    WrittenShapes { head: w.head, symbols: w.out, parents: Vec.filled(shapes.features.len(), .None) }
+    for feature in shapes.features { w.feature(shapes, roles, follows, feature)? }
+    WrittenShapes { head: w.head, symbols: w.out, parents: w.parents }
 }
 
-priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) fails { Unfit } {
+priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, follows: Follows, feature: rhumb_tile.Feature) fails { Unfit } {
     w.out.sym(w.kind, feature.kind)
     w.kind = feature.kind
+    w.parents.push(.None)
     w.out.num(4 + w.kind, feature.parts.len())?
     if w.kind == rhumb_tile.AREA { w.roles(shapes, roles, feature) }
     for i in feature.parts.start..feature.parts.end {
@@ -102,7 +109,7 @@ priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles
         w.out.num(8 + w.kind * 4 + w.length_class, length)?
         w.length_class = std.num.min(3, rhumb_tile.bits(length) / 2)
     }
-    for i in feature.parts.start..feature.parts.end { w.part(shapes, i)? }
+    for i in feature.parts.start..feature.parts.end { w.part(shapes, follows, i)? }
     if w.kind == rhumb_tile.AREA { w.fold_area(shapes, roles, feature.parts)? }
 }
 
@@ -120,12 +127,31 @@ priv fn ShapeWriter.roles(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: 
     }
 }
 
-priv fn ShapeWriter.part(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, number: u64) fails { Unfit } {
+priv fn ShapeWriter.part(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, follows: Follows, number: u64) fails { Unfit } {
     let points = shapes.points_of(shapes.parts[number])
     if points.len() == 0 { return }
-    w.own_points(shapes, points)?
+    if !w.followed_above(shapes, follows, number, points)? { w.own_points(shapes, points)? }
     if w.head.repeats && w.kind > rhumb_tile.POINT {
         for i in 0..points.len() { w.sent.insert(points[i].key(), rhumb_tile.Sent { part: number, index: i + 1 }) }
     }
     w.at = if w.head.start_mode == 1 { points[0] } else { points[points.len() - 1] }
+}
+
+/// Writes the part as one that follows a part above, if that takes less room.
+priv fn ShapeWriter.followed_above(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, follows: Follows, number: u64, points: [rhumb_tile.Point]) -> bool fails { Unfit } {
+    if !w.head.grows { return false }
+    let context = 784 + w.kind * 2 + w.followed
+    if follows.plans[number] is .Some(plan) {
+        if w.pays(shapes, points, plan) {
+            w.out.sym(context, 1)
+            w.followed = 1
+            let feature = w.parents.len() - 1
+            if w.parents[feature] is .None { w.parents[feature] = .Some(follows.above.parts[plan.part].feature) }
+            w.follow(follows.above, points, plan)?
+            return true
+        }
+    }
+    w.out.sym(context, 0)
+    w.followed = 0
+    false
 }

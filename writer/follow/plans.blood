@@ -1,0 +1,234 @@
+/// Finds the part of the layer above that each part can follow (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// How far along the part above to look for the next shared point.
+const AHEAD: u64 = 30
+const FARTHEST: i64 = 1 << 26
+/// How many parts to remember for one spot, and how many to try for one part.
+const SPOT_MOST: u64 = 16
+const TRIED: u64 = 3
+/// How much, in bits, it is worth to follow a part whose feature has the same properties: those need not be sent again.
+const ALIKE_SAVES: f64 = 14.0
+
+/// A point that is the same in both parts but for a nudge.
+@derive(Copy)
+pub struct Shared {
+    pub mine: u64,
+    /// How far it is along the part above from the first shared point.
+    pub along: u64,
+}
+
+pub struct Plan {
+    pub part: u64,
+    /// The point above that the first shared point is.
+    pub first: u64,
+    pub shared: Vec<Shared>,
+    /// About how many bits it takes.
+    pub cost: f64,
+}
+
+/// What the parts of a layer can follow.
+pub struct Follows {
+    pub above: rhumb_tile.AboveParts,
+    /// One for each part of the layer, unless there is nothing above.
+    pub plans: Vec<Option<Plan>>,
+}
+
+/// For a layer that has nothing to follow.
+pub fn Follows.nothing() -> Follows { Follows { above: rhumb_tile.AboveParts.none(), plans: [] } }
+
+/// `over` is the layer above, and `place` that of this tile.
+pub fn Follows.find(layer: rhumb_tile.Layer, over: rhumb_tile.Layer, place: rhumb_tile.Place) -> Follows {
+    let above = rhumb_tile.AboveParts.from_layer(over.shapes, over.extent, place.x % 2, place.y % 2)
+    if above.parts.len() == 0 { return Follows.nothing() }
+    let near = NearParts.of(above)
+    let (mine, others) = (likeness(layer), likeness(over))
+    let plans: Vec<Option<Plan>> = []
+    for f in 0..layer.shapes.features.len() {
+        let feature = layer.shapes.features[f]
+        for i in feature.parts.start..feature.parts.end {
+            let points = layer.shapes.points_of(layer.shapes.parts[i])
+            plans.push(near.plan(above, points, feature.kind, mine[f], others))
+        }
+    }
+    Follows { above, plans }
+}
+
+/// A number for each feature, the same for features with the same properties.
+priv fn likeness(layer: rhumb_tile.Layer) -> Vec<u64> {
+    let found: Vec<u64> = Vec.filled(layer.shapes.features.len(), 0)
+    for columns in layer.columns {
+        for column in columns.list {
+            for i in 0..std.num.min(found.len(), column.cells.len()) {
+                let value: (u64, u64) = match column.cells[i] {
+                    .Nothing => continue,
+                    .Text(word) => (1, word),
+                    .Number(number) => (2, number.to_bits()),
+                    .Flag(flag) => (3, if flag { 1 } else { 0 }),
+                }
+                found[i] = found[i].wrapping_add(mixed(mixed(mixed(column.name) ^ value.0) ^ value.1))
+            }
+        }
+    }
+    found
+}
+
+priv fn mixed(value: u64) -> u64 {
+    let x = value.wrapping_add(0x9e3779b97f4a7c15)
+    x = (x ^ x >> 30).wrapping_mul(0xbf58476d1ce4e5b9)
+    x = (x ^ x >> 27).wrapping_mul(0x94d049bb133111eb)
+    x ^ x >> 31
+}
+
+/// A part above that comes to a spot, and its first point there.
+@derive(Copy)
+priv struct AtSpot {
+    part: u64,
+    index: u64,
+}
+
+/// Tells which parts above come near a point.
+priv struct NearParts {
+    /// Which of `spots` a point is.
+    numbers: Map<u64, u64>,
+    spots: Vec<Vec<AtSpot>>,
+}
+
+/// Points of the layer above can be farther away than any point of a tile, so this has more room than `Point.key`.
+priv fn spot_key(x: i64, y: i64) -> u64 { (x + FARTHEST).to_u64() << 32 | (y + FARTHEST).to_u64() }
+
+priv fn NearParts.of(above: rhumb_tile.AboveParts) -> NearParts {
+    let near = NearParts { numbers: Map.new(), spots: [] }
+    for part in 0..above.parts.len() {
+        let points = above.parts[part].points
+        for index in 0..points.len() {
+            let p = above.points[points.start + index]
+            let n = near.numbers.get_cloned(spot_key(p.x, p.y)) ?? near.spots.len()
+            if n == near.spots.len() {
+                near.numbers.insert(spot_key(p.x, p.y), n)
+                near.spots.push([])
+            }
+            if near.spots[n].len() < SPOT_MOST && !near.spots[n].any({ s => s.part == part }) { near.spots[n].push(AtSpot { part, index }) }
+        }
+    }
+    near
+}
+
+/// A part above that may be the one to follow.
+priv struct Candidate {
+    part: u64,
+    /// How many of our points it comes near to.
+    votes: u64,
+    /// The first two of those, with its own first point there.
+    starts: Vec<(u64, u64)>,
+    last: u64,
+}
+
+/// The parts above of one type that come near these points.
+priv fn NearParts.candidates(near: NearParts, above: rhumb_tile.AboveParts, points: [rhumb_tile.Point], kind: u64) -> Vec<Candidate> {
+    let found: Vec<Candidate> = []
+    let numbers: Map<u64, u64> = Map.new()
+    for i in 0..points.len() {
+        for n in 0i64..9 {
+            let key = spot_key(points[i].x + n / 3 - 1, points[i].y + n % 3 - 1)
+            let .Some(spot) = near.numbers.get_cloned(key) else { continue }
+            for at in near.spots[spot] {
+                if above.parts[at.part].kind != kind { continue }
+                let c = numbers.get_cloned(at.part) ?? found.len()
+                if c == found.len() {
+                    numbers.insert(at.part, c)
+                    found.push(Candidate { part: at.part, votes: 0, starts: [], last: std.u64.MAX })
+                }
+                if found[c].last != i {
+                    found[c].last = i
+                    found[c].votes += 1
+                    if found[c].starts.len() < 2 { found[c].starts.push((i, at.index)) }
+                } else if found[c].starts.len() > 0 {
+                    let s = found[c].starts.len() - 1
+                    if found[c].starts[s].0 == i && at.index < found[c].starts[s].1 { found[c].starts[s] = (i, at.index) }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The best way to follow a part above, if there is one. `mine` and `others` are the [[likeness]] of features.
+priv fn NearParts.plan(
+    near: NearParts, above: rhumb_tile.AboveParts, points: [rhumb_tile.Point], kind: u64, mine: u64, others: Vec<u64>,
+) -> Option<Plan> {
+    if points.len() == 0 { return .None }
+    let found = near.candidates(above, points, kind)
+    if kind == rhumb_tile.POINT {
+        let best: Option<Plan> = .None
+        for each in found {
+            let part = above.parts[each.part]
+            if points.len() != 1 || part.points.len() != 1 || others[part.feature] != mine { continue }
+            if best is .Some(b) { if b.part < each.part { continue } }
+            best = .Some(Plan { part: each.part, first: 0, shared: [Shared { mine: 0, along: 0 }], cost: 0.0 })
+        }
+        return best
+    }
+    // Most votes first. Of equal ones the shortest, and then the first.
+    let order: Vec<(u64, u64, u64)> = []
+    for i in 0..found.len() {
+        if found[i].votes < 2 { continue }
+        let part = above.parts[found[i].part]
+        let votes = found[i].votes + (if others[part.feature] == mine { 2 } else { 0 })
+        order.push((votes << 24 | (1 << 24) - 1 - std.num.min(part.points.len(), (1 << 24) - 1), found[i].part, i))
+    }
+    order.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) } }
+    let best: Option<Plan> = .None
+    for i in 0..std.num.min(order.len(), TRIED) {
+        let candidate = found.get_view(order[i].2) ?? continue
+        let saves = if others[above.parts[candidate.part].feature] == mine { ALIKE_SAVES } else { 0.0 }
+        for start in candidate.starts {
+            let shared = shared_points(above, candidate.part, points, start)
+            if shared.len() < 2 { continue }
+            let cost = follow_cost(points, shared) - saves
+            if best is .Some(b) { if b.cost <= cost { continue } }
+            best = .Some(Plan { part: candidate.part, first: start.1, shared, cost })
+        }
+    }
+    best
+}
+
+/// Goes along both parts from a shared point, and lists the points they share from there on.
+priv fn shared_points(above: rhumb_tile.AboveParts, number: u64, points: [rhumb_tile.Point], start: (u64, u64)) -> Vec<Shared> {
+    let part = above.parts[number]
+    let size = part.points.len()
+    let most = if part.closed { size } else { size - 1 - start.1 }
+    let shared: Vec<Shared> = [Shared { mine: start.0, along: 0 }]
+    let along: u64 = 0
+    for i in start.0 + 1..points.len() {
+        if along == most { break }
+        for k in along + 1..std.num.min(along + AHEAD, most) + 1 {
+            let there = above.points[part.points.start + (start.1 + k) % size]
+            if (there.x - points[i].x).abs() < 2 && (there.y - points[i].y).abs() < 2 {
+                shared.push(Shared { mine: i, along: k })
+                along = k
+                break
+            }
+        }
+    }
+    shared
+}
+
+/// About how many bits a move takes on its own.
+pub fn move_cost(a: rhumb_tile.Point, b: rhumb_tile.Point) -> f64 {
+    (rhumb_tile.size_class(a.x - b.x, 64) + rhumb_tile.size_class(a.y - b.y, 64)).to_f64() + 2.5
+}
+
+/// About how many bits it takes to follow a part. The numbers are averages from real maps.
+priv fn follow_cost(points: [rhumb_tile.Point], shared: Vec<Shared>) -> f64 {
+    let cost = 13.0 + 4.2 * shared.len().to_f64()
+    for i in 0..shared[0].mine { cost += move_cost(points[i], points[i + 1]) }
+    for i in 1..shared.len() {
+        let (from, to) = (shared[i - 1], shared[i])
+        let (a, b) = (points[from.mine], points[to.mine])
+        let far = rhumb_tile.size_class(std.num.max((b.x - a.x).abs(), (b.y - a.y).abs()), 64).to_f64()
+        cost += (to.mine - from.mine - 1).to_f64() * (far + 3.5) + (to.along - from.along - 1).to_f64() * 1.5
+    }
+    for i in shared[shared.len() - 1].mine + 1..points.len() { cost += move_cost(points[i], points[i - 1]) }
+    cost
+}

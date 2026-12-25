@@ -1,0 +1,100 @@
+namespace rhumb_tile_writer
+
+fn layer_of(d: Drawing) -> rhumb_tile.Layer {
+    rhumb_tile.Layer { name: 0, extent: 4096, version: 2, grows: false, shapes: d.shapes.clone(), ids: [], columns: [] }
+}
+
+/// A part with more detail than `part`: some points moved by one, some left out, and some new ones in between.
+/// Sometimes it begins elsewhere, or goes somewhere else at the end.
+fn detailed(part: Vec<(i64, i64)>, mut x: u64, right: i64, low: i64) -> Vec<(i64, i64)> {
+    let points: Vec<(i64, i64)> = []
+    let start = if next(mut x) % 3 == 0 { next(mut x) % 4 } else { 0 }
+    let many = if next(mut x) % 4 == 0 { 14 } else { 3 }
+    for _ in 0..start { points.push(((next(mut x) % 4096).to_i64(), (next(mut x) % 4096).to_i64())) }
+    for i in 0..part.len() {
+        if next(mut x) % 9 < 2 { continue }
+        let nudge = (next(mut x) % 3).to_i64() - 1
+        points.push((2 * part[i].0 - right * 4096 + nudge, 2 * part[i].1 - low * 4096 - nudge))
+        for _ in 0..next(mut x) % many {
+            let p = points[points.len() - 1]
+            points.push((p.0 + (next(mut x) % 80).to_i64() - 30, p.1 + (next(mut x) % 60).to_i64() - 30))
+        }
+    }
+    points
+}
+
+fn turned(part: Vec<(i64, i64)>, by: u64) -> Vec<(i64, i64)> {
+    let points: Vec<(i64, i64)> = []
+    for i in 0..part.len() { points.push(part[(i + by) % part.len()]) }
+    points
+}
+
+/// How many features of `below` have a parent once they are written, or `.None` if something comes back wrong.
+fn followers(below: Drawing, above: Drawing, right: u64, low: u64) -> Option<u64> fails { rhumb_tile.Bad, Unfit } {
+    let place = rhumb_tile.Place { z: 1, x: right, y: low }
+    let follows = Follows.find(layer_of(below), layer_of(above), place)
+    let written = write_shapes(below.shapes, 4096, follows)?
+    if !comes_back_over(written, below.shapes, rhumb_tile.AboveParts.from_layer(above.shapes, 4096, right, low))? { return .None }
+    .Some(written.parents.count({ p => p is .Some(_) }))
+}
+
+test "parts that follow the tile above come back" {
+    let total: u64 = 0
+    for seed in 1..60 {
+        let x = seed * 77
+        let (above, below) = (Drawing.new(), Drawing.new())
+        let (right, low) = (seed % 2, seed / 2 % 2)
+        for _ in 0..12 {
+            let kind = next(mut x) % 4
+            let (old, new): (Vec<Vec<(i64, i64)>>, Vec<Vec<(i64, i64)>>) = ([], [])
+            for _ in 0..next(mut x) % 3 {
+                let (count, step) = (if kind == 1 { 1 } else { 2 + next(mut x) % 50 }, 1 << 3 + next(mut x) % 6)
+                let part = wander(mut x, count, step)
+                let more = detailed(part, mut x, right.to_i64(), low.to_i64())
+                if kind == 3 && more.len() > 0 { more = turned(more, next(mut x) % more.len()) }
+                old.push(part)
+                new.push(more)
+            }
+            above.add(kind, old, seed % 5 == 0)
+            // Not everything goes on below.
+            if next(mut x) % 5 > 0 { below.add(kind, new, seed % 5 == 0) }
+        }
+        let count = followers(below, above, right, low)?
+        assert count is .Some(_)
+        total += count ?? 0
+    }
+    assert total > 100
+}
+
+test "a ring that starts at another point goes round the end of the one above" {
+    let (above, below) = (Drawing.new(), Drawing.new())
+    let ring: Vec<(i64, i64)> = [(100, 100), (900, 80), (1300, 500), (1100, 1200), (600, 1500), (90, 1000)]
+    let large: Vec<(i64, i64)> = []
+    for p in ring { large.push((2 * p.0, 2 * p.1)) }
+    above.add(3, [ring], false)
+    below.add(3, [turned(large, 4)], false)
+    assert followers(below, above, 0, 0)? == .Some(1)
+}
+
+test "only points with the same properties follow" {
+    let (above, below) = (Drawing.new(), Drawing.new())
+    for i in 0i64..4 {
+        above.add(1, [[(500 + i, 600)]], false)
+        below.add(1, [[(1000 + 2 * i, 1200)]], false)
+    }
+    let (one, other) = (layer_of(below), layer_of(above))
+    let (mine, theirs): (Vec<rhumb_tile.Cell>, Vec<rhumb_tile.Cell>) = ([.Text(7), .Text(8), .Nothing, .Flag(true)], [.Text(7), .Text(9), .Nothing, .Flag(false)])
+    one.columns = [rhumb_tile.Columns { source: .Drawing, list: [rhumb_tile.Column { name: 1, cells: mine }] }]
+    other.columns = [rhumb_tile.Columns { source: .Drawing, list: [rhumb_tile.Column { name: 1, cells: theirs }] }]
+    let written = write_shapes(one.shapes, 4096, Follows.find(one, other, rhumb_tile.Place { z: 1, x: 0, y: 0 }))?
+    let right: Vec<Option<u64>> = [.Some(0), .None, .Some(2), .None]
+    assert written.parents == right
+}
+
+test "a layer whose layer above is all elsewhere does not grow" {
+    let (above, below) = (Drawing.new(), Drawing.new())
+    above.add(2, [[(10, 10), (300, 200)]], false)
+    below.add(2, [[(10, 10), (300, 200)]], false)
+    let follows = Follows.find(layer_of(below), layer_of(above), rhumb_tile.Place { z: 1, x: 1, y: 1 })
+    assert !write_shapes(below.shapes, 4096, follows)?.head.grows
+}

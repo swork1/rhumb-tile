@@ -1,0 +1,125 @@
+/// Writes a part that follows a part of the layer above (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// About how many bits it takes to say where a part on its own starts.
+const START_COST: f64 = 18.0
+
+/// Whether it takes less room to follow than to send all points on their own.
+pub fn ShapeWriter.pays(w: ShapeWriter, shapes: rhumb_tile.Shapes, points: [rhumb_tile.Point], plan: Plan) -> bool {
+    if w.kind == rhumb_tile.POINT { return true }
+    let own = START_COST
+    for i in 1..points.len() {
+        own += if w.would_repeat(shapes, points[i - 1], points[i]) { 0.6 } else { move_cost(points[i], points[i - 1]) }
+        if own >= plan.cost { return true }
+    }
+    own >= plan.cost
+}
+
+/// Whether the step from `here` to `next` was sent before.
+priv fn ShapeWriter.would_repeat(w: ShapeWriter, shapes: rhumb_tile.Shapes, here: rhumb_tile.Point, next: rhumb_tile.Point) -> bool {
+    if !w.head.repeats || w.kind < 2 { return false }
+    let .Some(sent) = w.sent.get_cloned(here.key()) else { return false }
+    shapes.round_point(sent.part, sent.index - 1) == next || shapes.round_point(sent.part, sent.index + 1) == next
+}
+
+pub fn ShapeWriter.follow(mut w: ShapeWriter, above: rhumb_tile.AboveParts, points: [rhumb_tile.Point], plan: Plan) fails { Unfit } {
+    let part = above.parts[plan.part]
+    w.out.zig(797 + w.kind, plan.part.to_i64() - w.last_followed - 1)?
+    w.last_followed = plan.part.to_i64()
+    if w.kind == rhumb_tile.POINT {
+        w.nudge(807, points[0], above.points[part.points.start])
+        return
+    }
+    let area: u64 = if w.kind == rhumb_tile.AREA { 1 } else { 0 }
+    w.out.num(801 + area, plan.first)?
+    let lead = plan.shared[0].mine
+    w.out.num(803 + area, lead)?
+    w.nudge(805 + area, points[lead], above.points[part.points.start + plan.first])
+    for back in 0..lead {
+        let i = lead - 1 - back
+        let dx = points[i].x - points[i + 1].x
+        w.out.zig(1150 + area, dx)?
+        w.out.zig(1152 + area * 10 + rhumb_tile.size_class(dx, 9), points[i].y - points[i + 1].y)?
+    }
+    w.follow_on(area, above, points, plan)?
+}
+
+/// Everything after the first shared point.
+priv fn ShapeWriter.follow_on(
+    mut w: ShapeWriter, area: u64, above: rhumb_tile.AboveParts, points: [rhumb_tile.Point], plan: Plan,
+) fails { Unfit } {
+    let part = above.parts[plan.part]
+    let size = part.points.len()
+    let before: u64 = 0
+    for t in 0..plan.shared.len() {
+        let here = plan.shared[t]
+        if here.mine == points.len() - 1 { return }
+        let next: Option<rhumb_tile.Point> = .None
+        let j = plan.first + here.along + 1
+        if part.closed || j < size { next = .Some(above.points[part.points.start + j % size]) }
+        let context = step_context(area, before, points[here.mine], next, w.head.extent)
+        if t + 1 == plan.shared.len() {
+            w.out.sym(context, 45)
+            return w.leave(area, points, here.mine)?
+        }
+        let there = plan.shared[t + 1]
+        let new = there.mine - here.mine - 1
+        let skipped = there.along - here.along - 1
+        w.out.sym(context, std.num.min(8, new) * 5 + std.num.min(4, skipped))
+        if new > 7 { w.out.num(988, new - 8)? }
+        if skipped > 3 { w.out.num(989, skipped - 4)? }
+        w.nudge(805 + area, points[there.mine], above.points[part.points.start + (plan.first + there.along) % size])
+        for i in here.mine + 1..there.mine { w.between(area, points[i - 1], points[i], points[there.mine], there.mine - i)? }
+        before = (if new > 0 { 1 } else { 0 }) + (if skipped > 0 { 2 } else { 0 })
+    }
+}
+
+/// `next` is the point above that would come next.
+priv fn step_context(area: u64, before: u64, here: rhumb_tile.Point, next: Option<rhumb_tile.Point>, extent: i64) -> u64 {
+    let (reach, out): (i64, u64) = (0, 0)
+    if next is .Some(n) {
+        reach = std.num.max((n.x - here.x).abs(), (n.y - here.y).abs())
+        if n.x < 0 || n.y < 0 || n.x > extent || n.y > extent { out = 1 }
+    }
+    808 + ((area * 4 + before) * 2 + out) * 11 + rhumb_tile.size_class(reach, 10)
+}
+
+/// The points after the last shared one, `last`, as moves.
+priv fn ShapeWriter.leave(mut w: ShapeWriter, area: u64, points: [rhumb_tile.Point], last: u64) fails { Unfit } {
+    let before = rhumb_tile.Point { x: 0, y: 0 }
+    if last > 0 { before = rhumb_tile.Point { x: points[last].x - points[last - 1].x, y: points[last].y - points[last - 1].y } }
+    for i in last + 1..points.len() {
+        let by = rhumb_tile.Point { x: points[i].x - points[i - 1].x, y: points[i].y - points[i - 1].y }
+        w.next_move(area, by, before, .None)?
+        before = by
+    }
+}
+
+/// How `point` differs from the one above, by at most 1 each way.
+priv fn ShapeWriter.nudge(mut w: ShapeWriter, context: u64, point: rhumb_tile.Point, above: rhumb_tile.Point) {
+    w.out.sym(context, ((point.x - above.x + 1) * 3 + point.y - above.y + 1).to_u64())
+}
+
+/// A new point on the way from `here` to `target`, with `left` new points to go, this one too.
+priv fn ShapeWriter.between(
+    mut w: ShapeWriter, area: u64, here: rhumb_tile.Point, point: rhumb_tile.Point, target: rhumb_tile.Point, left: u64,
+) fails { Unfit } {
+    let (dx, dy) = (target.x - here.x, target.y - here.y)
+    let steep = dy.abs() > dx.abs()
+    let (along, across) = if steep { (dy, dx) } else { (dx, dy) }
+    let length = along.abs()
+    let (forward, aside) = if steep { (point.y - here.y, point.x - here.x) } else { (point.x - here.x, point.y - here.y) }
+    let a = if along < 0 { - forward } else { forward }
+    let k = if length < 16 { 0 } else { rhumb_tile.bits(length.to_u64()) - 4 }
+    let group = area * 3 + std.num.min(3, left) - 1
+    let context = 990 + group * 16 + (if length < 16 { length.to_u64() / 2 } else { length.to_u64() >> k })
+    if a >= 0 && a <= length {
+        w.out.sym(context, a.to_u64() >> k)
+        w.out.bits(a.to_u64() & (1 << k) - 1, k)
+    } else {
+        w.out.sym(context, 200)
+        w.out.num(1086, if a < 0 { (-2 * a - 1).to_u64() } else { (2 * (a - length)).to_u64() })?
+    }
+    let straight = if length > 0 { rhumb_tile.rounded((across * a).to_f64() / length.to_f64()) } else { 0 }
+    w.out.zig(1090 + group * 10 + rhumb_tile.size_class(along, 9), aside - straight)?
+}

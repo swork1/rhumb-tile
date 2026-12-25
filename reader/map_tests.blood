@@ -1,0 +1,51 @@
+namespace rhumb_tile
+
+fn read_all(bytes: [u8]) -> u64 fails { Bad } {
+    let map = Map.open(bytes)?
+    let tiles: u64 = 0
+    for way in [Way.Landing, Way.Growth] {
+        for place in map.places(way)? { if map.tile(place, way)? is .Some(_) { tiles += 1 } }
+    }
+    tiles
+}
+
+test "a small map gives its one tile" {
+    let bytes = tiny()
+    let map = Map.open(bytes)?
+    let top = Place { z: 0, x: 0, y: 0 }
+    let number = map.tile(top, .Landing)? ?? fail Bad { why: "no tile" }
+    let tile = map.lanes(number)[0].tile(top) ?? fail Bad { why: "no tile" }
+    assert tile.layers.len() == 1
+    let layer = tile.layers[0].clone()
+    assert map.words.text(layer.name) == "trails"
+    assert layer.extent == 4096 && layer.version == 2
+    assert layer.ids == [25]
+    assert layer.shapes.features[0].kind == 2
+    assert layer.shapes.points == [Point { x: 1000, y: 2000 }, Point { x: 1040, y: 2010 }, Point { x: 1090, y: 2005 }]
+    let facts: Vec<str> = []
+    for columns in layer.columns { for column in columns.list {
+        let value: str = match column.cells[0] {
+            .Text(word) => map.words.text(word).to_owned(),
+            .Number(n) => "$n",
+            .Nothing | .Flag(_) => "?",
+        }
+        facts.push("${map.words.text(column.name)}: $value")
+    } }
+    facts.sort()
+    assert facts == ["km: 2.5", "name: Blue Lake"]
+    assert map.tile(Place { z: 1, x: 0, y: 0 }, .Landing)? is .None
+}
+
+test "no changed byte makes the reader crash, and none in the drawing half goes unseen" {
+    let bytes = tiny()
+    assert read_all(bytes)? == 2
+    for at in 0..bytes.len() {
+        for bit in 0..8 {
+            let change = (1 << bit).to_u8()
+            bytes[at] = bytes[at] ^ change
+            let tiles = (try read_all(bytes)).ok()
+            if at >= 210 && at < 276 { assert tiles is .None }
+            bytes[at] = bytes[at] ^ change
+        }
+    }
+}

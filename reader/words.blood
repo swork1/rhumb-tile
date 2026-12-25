@@ -1,0 +1,20 @@
+/// Every text of a map, once, so that equal texts have equal numbers.
+namespace rhumb_tile
+
+pub struct Words {
+    list: Vec<str>,
+    known: std.BTreeMap<str, u64>,
+}
+
+pub fn Words.new() -> Words { Words { list: [], known: std.BTreeMap.new() } }
+
+/// The number of a text. A text that is new gets the next one.
+pub fn Words.number(mut words: Words, move text: str) -> u64 {
+    if words.known.get_cloned(text) is .Some(n) { return n }
+    let n = words.list.len()
+    words.list.push(text.clone())
+    words.known.insert(text, n)
+    n
+}
+
+pub fn Words.text(words: Words, n: u64) -> view str { words.list[n] }

@@ -1,0 +1,128 @@
+/// A map: gives its tiles, and keeps the pieces it has read (sections 3 and 4 of the spec).
+namespace rhumb_tile
+
+/// How to get to a tile that is in the file twice.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    /// From the landing piece at its zoom, or else the closest one above it.
+    Landing
+    /// By growth, from the first zoom on.
+    Growth
+}
+
+pub struct Map {
+    pub file: MapFile,
+    pub words: Words,
+    /// The lanes of every piece that was read.
+    pieces: Vec<Vec<Lane>>,
+    /// Which of these is for a piece and a way; `.None` when the map has no such piece.
+    numbers: std.BTreeMap<u64, Option<u64>>,
+    /// The ids of tiles by place and way, as the pieces that hold them say.
+    tile_ids: std.BTreeMap<u64, u64>,
+}
+
+pub fn Map.open(bytes: [u8]) -> Map fails { Bad } {
+    Map {
+        file: MapFile.open(bytes)?, words: Words.new(), pieces: [], numbers: std.BTreeMap.new(), tile_ids: std.BTreeMap.new(),
+    }
+}
+
+/// Reads the tile at a place. Gives the number of its piece for [[Map.lanes]], or `.None` when there is no tile.
+pub fn Map.tile(mut map: Map, place: Place, way: Way) -> Option<u64> fails { Bad } {
+    if !place.is_real() || place.z < map.file.about.min || place.z > map.file.about.max { return .None }
+    let piece = home(map.file.about, place, way)
+    let .Some(number) = map.piece(piece, way)? else { return .None }
+    let have: u64 = 0
+    for lane in map.pieces[number] { if lane.tile(place) is .Some(_) { have += 1 } }
+    if have == 0 { return .None }
+    need(have == map.pieces[number].len(), "a lane lacks this tile")?
+    .Some(number)
+}
+
+/// The lanes of a piece that was read. A tile is its layers in each lane, one lane after another.
+pub fn Map.lanes(map: Map, number: u64) -> [Lane] { map.pieces[number] }
+
+/// Every place that has a tile at or under it, from the first zoom down.
+pub fn Map.places(mut map: Map, way: Way) -> Vec<Place> fails { Bad } {
+    let places = map.file.tops.clone()
+    let at: u64 = 0
+    while at < places.len() {
+        let place = places[at]
+        at += 1
+        if place.z == map.file.about.max { continue }
+        let piece = home(map.file.about, place, way)
+        let number = map.piece(piece, way)? ?? fail Bad { why: "a place is missing" }
+        let first = map.pieces[number][0].spot(place) ?? fail Bad { why: "a place is missing" }
+        for lane in map.pieces[number] {
+            let spot = lane.spot(place) ?? fail Bad { why: "a place is missing" }
+            need(spot.some == first.some, "lanes do not agree on the places below")?
+        }
+        for q in 0..4 { if first.some >> q & 1 == 1 { places.push(place.below(q)) } }
+    }
+    places
+}
+
+/// The piece a tile is read from.
+priv fn home(about: Description, place: Place, way: Way) -> Piece {
+    let first = if place.z > about.min { about.band(place.z).first } else { place.z }
+    let lands = about.landing.contains(place.z) && !(way == Way.Growth && about.grows_at(first))
+    if lands { Piece { place, grows: false } } else { Piece { place: place.above(place.z - first), grows: true } }
+}
+
+priv fn with_way(key: u64, way: Way) -> u64 { key << 1 | (if way == Way.Growth { 1 } else { 0 }) }
+
+/// Reads a piece, and first the pieces it builds on.
+priv fn Map.piece(mut map: Map, piece: Piece, way: Way) -> Option<u64> fails { Bad } {
+    let key = with_way(piece.key(), way)
+    if map.numbers.get_cloned(key) is .Some(known) { return known }
+    let .Some(where_it_is) = map.file.find(piece)? else {
+        map.numbers.insert(key, .None)
+        return .None
+    }
+    let above: Option<u64> = .None
+    let id: u64 = 0
+    if piece.grows { above = map.tile(piece.place.above(1), way)? }
+    if above is .Some(_) { id = map.tile_ids.get_cloned(with_way(piece.place.above(1).key(), way)) ?? 0 }
+    let read = read_piece(map.file, mut map.words, piece, where_it_is, id, map.pieces, above)?
+    if read.tile_ids is .Some(ids) { map.keep_ids(piece, way, read.lanes[0], ids)? }
+    let number = map.pieces.len()
+    map.pieces.push(read.lanes)
+    map.numbers.insert(key, .Some(number))
+    .Some(number)
+}
+
+priv struct ReadPiece {
+    tile_ids: Option<Vec<u64>>,
+    lanes: Vec<Lane>,
+}
+
+/// `above` is the number of the piece with the tile that a growth piece builds on, and `id` the id of that tile.
+priv fn read_piece(
+    file: MapFile, mut words: Words, piece: Piece, at: Where, id: u64, pieces: Vec<Vec<Lane>>, above: Option<u64>,
+) -> ReadPiece fails { Bad } {
+    let parts = open_piece(file, piece, at)?
+    need(parts.made_from == id, "made from another tile above")?
+    let lanes: Vec<Lane> = []
+    for i in 0..parts.lanes.len() {
+        let over: Option<view Tile> = .None
+        if above is .Some(number) { over = pieces[number][i].tile(piece.place.above(1)) }
+        lanes.push(read_lane(file, mut words, piece, parts.lanes[i], over)?)
+    }
+    ReadPiece { tile_ids: parts.tile_ids, lanes }
+}
+
+/// Gives the tiles at the last zoom of a piece their ids.
+priv fn Map.keep_ids(mut map: Map, piece: Piece, way: Way, lane: Lane, ids: Vec<u64>) fails { Bad } {
+    let last = last_zoom(map.file.about, piece)
+    let other_way = if way == Way.Growth { Way.Landing } else { Way.Growth }
+    let used: u64 = 0
+    for tile in lane.tiles {
+        if tile.place.z != last { continue }
+        need(used < ids.len(), "not one id for each tile")?
+        let known = map.tile_ids.get_cloned(with_way(tile.place.key(), other_way)) ?? ids[used]
+        need(known == ids[used], "one tile with two ids")?
+        map.tile_ids.insert(with_way(tile.place.key(), way), ids[used])
+        used += 1
+    }
+    need(used == ids.len(), "not one id for each tile")?
+}

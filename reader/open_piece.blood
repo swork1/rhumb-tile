@@ -1,0 +1,84 @@
+/// Takes a piece apart into its lanes, and checks that its parts belong together (section 4 of the spec).
+namespace rhumb_tile
+
+pub struct PieceParts {
+    /// The ids of the tiles at the last zoom of the piece, when growth pieces build on them.
+    pub tile_ids: Option<Vec<u64>>,
+    /// The id of the tile that a growth piece builds on; 0 for none.
+    pub made_from: u64,
+    pub lanes: Vec<LaneParts>,
+}
+
+pub fn last_zoom(about: Description, piece: Piece) -> u64 {
+    if piece.grows { about.band(piece.place.z).last } else { piece.place.z }
+}
+
+pub fn open_piece(file: MapFile, piece: Piece, at: Where) -> PieceParts fails { Bad } {
+    let drawing = file.part(at.drawing)
+    let sum = std.hash.crc32(drawing).to_u64()
+    let b = Bytes.new(drawing)
+    let tile_ids = read_tile_ids(mut b, file.about, piece)?
+    let made_from: u64 = if piece.grows { b.u32()? } else { 0 }
+    let drawing_lanes = lane_ranges(mut b, file.about.lanes, at.drawing)?
+
+    b = Bytes.new(file.part(at.other))
+    need(b.u32()? == sum, "other half of another drawing half")?
+    let speech = read_speech_list(mut b, file.about, at.speech)?
+    let other_lanes = lane_ranges(mut b, file.about.lanes, at.other)?
+
+    let lanes: Vec<LaneParts> = []
+    for i in 0..file.about.lanes { lanes.push(LaneParts { drawing: drawing_lanes[i], other: other_lanes[i], speech: [] }) }
+    for part in speech {
+        let c = Bytes.new(file.part(part.at))
+        need(c.u32()? == sum, "language part of another drawing half")?
+        let ranges = lane_ranges(mut c, file.about.lanes, part.at)?
+        for i in 0..ranges.len() { lanes[i].speech.push(SpeechPart { language: part.language, at: ranges[i] }) }
+    }
+    PieceParts { tile_ids, made_from, lanes }
+}
+
+/// The ids of the tiles at the last zoom, if growth pieces begin right after it.
+priv fn read_tile_ids(mut b: Bytes, about: Description, piece: Piece) -> Option<Vec<u64>> fails { Bad } {
+    let last = last_zoom(about, piece)
+    if !about.grows_at(last + 1) { return .None }
+    let count = b.varint()?
+    need(count <= 1 << 2 * (last - piece.place.z), "more ids than tiles")?
+    let ids: Vec<u64> = []
+    for _ in 0..count {
+        let id = b.u32()?
+        need(id != 0, "a tile with id 0")?
+        ids.push(id)
+    }
+    .Some(ids)
+}
+
+/// Which language parts a piece has. Together they fill `all`.
+priv fn read_speech_list(mut b: Bytes, about: Description, all: Range) -> Vec<SpeechPart> fails { Bad } {
+    let parts: Vec<SpeechPart> = []
+    if about.languages.len() == 0 { return parts }
+    let start = all.start
+    let language: u64 = 0
+    for i in 0..b.varint()? {
+        let step = b.varint()?
+        let length = b.varint()?
+        language += step
+        let fits = length > 0 && length <= HALF_MOST && length <= all.end - start
+        need((step > 0 || i == 0) && language < about.languages.len() && fits, "bad list of languages")?
+        parts.push(SpeechPart { language, at: Range { start, end: start + length } })
+        start += length
+    }
+    need(start == all.end, "language parts of another length")?
+    parts
+}
+
+/// Where the lanes of a half or a language part are in the file. `b` reads this part and `at` is where it is.
+priv fn lane_ranges(mut b: Bytes, lanes: u64, at: Range) -> Vec<Range> fails { Bad } {
+    let lengths: Vec<u64> = []
+    for _ in 1..lanes { lengths.push(b.varint()?) }
+    let ranges: Vec<Range> = []
+    for i in 0..lanes {
+        let lane = b.skip(if i + 1 < lanes { lengths[i] } else { b.left() })?
+        ranges.push(Range { start: at.start + lane.start, end: at.start + lane.end })
+    }
+    ranges
+}

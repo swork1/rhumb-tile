@@ -1,0 +1,58 @@
+/// The texts of a lane: the values its properties are made of (section 4 of the spec).
+namespace rhumb_tile
+
+pub const TEXT_BYTES_MOST: u64 = 1 << 26
+
+/// What a feature has for one property.
+@derive(Copy, Eq, Show)
+pub enum Cell {
+    /// It does not have this property.
+    Nothing
+    /// A number in the map's [[Words]].
+    Text { word: u64 }
+    Number { value: f64 }
+    Flag { value: bool }
+}
+
+/// Texts as a lane keeps them: JSON values with commas between them.
+pub fn read_texts(data: [u8], mut words: Words) -> Vec<Cell> fails { Bad } {
+    let list: Vec<u8> = Vec.with_capacity(data.len() + 2)
+    list.push('[')
+    list.push_bytes(data)
+    list.push(']')
+    let cells: Vec<Cell> = []
+    let all = std.json.Cursor.new(list)
+    try {
+        while all.next_elem()? is .Some(item) {
+            need(cells.len() < MOST, "too many texts")?
+            cells.push(match item.kind()? {
+                .Str => .Text(words.number(item.as_str()?)),
+                .Number => .Number(item.as_f64()?),
+                .Bool => .Flag(item.as_bool()?),
+                .Null | .Array | .Object => fail Bad { why: "a text of another kind" },
+            })
+        }
+    } catch {
+        std.json.Bad => fail Bad { why: "texts are not JSON" }
+        Bad { why } => fail Bad { why }
+    }
+    need(all.at_end(), "texts are not JSON")?
+    cells
+}
+
+/// The texts that one tile brings, and how many of them came up so far.
+pub struct TileTexts {
+    cells: [Cell],
+    pub seen: u64,
+}
+
+pub fn TileTexts.new(cells: [Cell]) -> TileTexts { TileTexts { cells, seen: 0 } }
+
+/// Text `i`, which must have come up before or be the next one.
+pub fn TileTexts.at(mut texts: TileTexts, i: u64) -> Cell fails { Bad } {
+    need(i <= texts.seen && i < texts.cells.len(), "no such text")?
+    if i == texts.seen { texts.seen += 1 }
+    texts.cells[i]
+}
+
+pub fn TileTexts.done(texts: TileTexts) fails { Bad } { need(texts.seen == texts.cells.len(), "texts left over")? }

@@ -1,0 +1,243 @@
+/// The properties of a layer, column by column (section 8 of the spec).
+namespace rhumb_tile
+
+const COLUMNS_MOST: u64 = 4096
+const RECENT: u64 = 15
+/// How many texts of its own column a row can point back to.
+const OWN: u64 = 230
+
+/// The texts of the tile above that the layers of a tile may borrow. They are looked up when first needed.
+pub struct Lent {
+    words: Vec<u64>,
+    ready: bool,
+}
+
+pub fn Lent.new() -> Lent { Lent { words: [], ready: false } }
+
+/// Lists every text in the columns of the tile above, once, in the order they come up.
+priv fn Lent.fill(mut lent: Lent, mut s: Stream, tile: Tile, source: Source) fails { Bad } {
+    lent.ready = true
+    let known: std.BTreeSet<u64> = std.BTreeSet.new()
+    for layer in tile.layers {
+        let .Some(columns) = layer.columns_from(source) else { continue }
+        for column in columns.view_of() {
+            s.spend(column.cells.len())?
+            for cell in column.cells {
+                if cell is .Text(word) { if known.insert(word) { lent.words.push(word) } }
+            }
+        }
+    }
+}
+
+/// A text, known by where it is from and its number there: two texts may be the same to read.
+@derive(Copy, Eq)
+priv struct TextRef {
+    lent: bool,
+    at: u64,
+}
+
+priv struct ColumnReader {
+    layer: view Layer,
+    source: Source,
+    tile_above: Option<view Tile>,
+    /// Whether there is a layer above, and its columns from the same part of its piece.
+    grows: bool,
+    old: Option<view Vec<Column>>,
+    out: Vec<Column>,
+    /// For each feature, the texts that came up in its row last, newest first.
+    recent: Vec<Vec<TextRef>>,
+    last_lent: i64,
+    /// Filled when a column first needs it.
+    reaches: Vec<Reach>,
+}
+
+/// Reads the columns of a layer from one part of a piece.
+pub fn read_columns(
+    mut s: Stream, mut texts: TileTexts, mut lent: Lent, source: Source, layer: Layer, above: Option<view Tile>,
+) -> Vec<Column> fails { Bad } {
+    let old: Option<view Vec<Column>> = .None
+    if layer.grows && above is .Some(tile) {
+        if tile.layer(layer.name, layer.extent) is .Some(from) { old = from.columns_from(source) }
+    }
+    let r = ColumnReader {
+        layer, source, tile_above: above, grows: layer.grows, old, out: [], recent: [], last_lent: -1, reaches: [],
+    }
+    let count = s.num(250)?
+    need(count <= COLUMNS_MOST, "too many columns")?
+    let name: i64 = 0
+    let column: i64 = -1
+    for _ in 0..count {
+        s.spend(layer.shapes.features.len() + 1)?
+        let up = if r.grows { s.num(276)? } else { 0 }
+        if up > 0 {
+            column += 1 + zigzag(up - 1)
+            let .Some(from) = r.old else { fail Bad { why: "no such column above" } }
+            need(column >= 0 && column < from.len().to_i64(), "no such column above")?
+            let title = from[column.to_u64()].name
+            let cells = r.stay_cells(mut s, mut texts, mut lent, from[column.to_u64()].cells)?
+            r.out.push(Column { name: title, cells })
+        } else {
+            name += s.zig(251)?
+            need(name >= 0, "no such text")?
+            let .Text(title) = texts.at(name.to_u64())? else { fail Bad { why: "a name must be a text" } }
+            name += 1
+            let cells: Vec<Cell> = Vec.filled(layer.shapes.features.len(), .Nothing)
+            let rows = Vec.from_fn<u64>(cells.len(), { i => i })
+            r.fill(mut s, mut texts, mut lent, mut cells, rows)?
+            r.out.push(Column { name: title, cells })
+        }
+    }
+    r.out
+}
+
+/// A column that is in the layer above too: some features keep what the feature above has.
+priv fn ColumnReader.stay_cells(mut r: ColumnReader, mut s: Stream, mut texts: TileTexts, mut lent: Lent, old: Vec<Cell>) -> Vec<Cell> fails { Bad } {
+    let stays = read_stays(mut s, 270, r.layer.shapes.features)?
+    let cells: Vec<Cell> = Vec.with_capacity(stays.len())
+    let rows: Vec<u64> = []
+    for i in 0..stays.len() {
+        if stays[i] is .Some(parent) {
+            cells.push(old[parent])
+        } else {
+            cells.push(.Nothing)
+            rows.push(i)
+        }
+    }
+    r.fill(mut s, mut texts, mut lent, mut cells, rows)?
+    cells
+}
+
+/// Reads what the features in `rows` have.
+priv fn ColumnReader.fill(mut r: ColumnReader, mut s: Stream, mut texts: TileTexts, mut lent: Lent, mut cells: Vec<Cell>, rows: Vec<u64>) fails { Bad } {
+    if rows.len() == 0 { return }
+    let some = r.rows_with(mut s, rows)?
+    let style = s.pick(256, 9)?
+    if style < 7 {
+        r.words(mut s, mut texts, mut lent, style, mut cells, some)?
+    } else if style < 9 {
+        read_decimals(mut s, style, mut cells, some)?
+    } else {
+        r.exact(mut s, mut cells, some)?
+    }
+}
+
+/// The rows that have this property at all.
+priv fn ColumnReader.rows_with(r: ColumnReader, mut s: Stream, rows: Vec<u64>) -> Vec<u64> fails { Bad } {
+    let how = s.pick(252, 2)?
+    if how == 0 { return rows.clone() }
+    let found: Vec<u64> = []
+    if how == 1 {
+        let back = s.num(253)?
+        need(back < r.out.len(), "no such column")?
+        let like = r.out[r.out.len() - 1 - back].cells.view_of()
+        for row in rows { if like[row] != Cell.Nothing { found.push(row) } }
+        return found
+    }
+    let at: u64 = 0
+    let on = false
+    while at < rows.len() {
+        let n = s.num(if on { 254 } else { 255 })?
+        need(n <= rows.len() - at, "more rows than there are")?
+        need(n > 0 || at == 0, "empty run")?
+        if on { for i in at..at + n { found.push(rows[i]) } }
+        at += n
+        on = !on
+    }
+    found
+}
+
+/// Texts, each told from those that came up before it.
+priv fn ColumnReader.words(
+    mut r: ColumnReader, mut s: Stream, mut texts: TileTexts, mut lent: Lent, style: u64, mut cells: Vec<Cell>, rows: Vec<u64>,
+) fails { Bad } {
+    if r.recent.len() == 0 { r.recent = Vec.filled(cells.len(), []) }
+    let own: Vec<TextRef> = []
+    let context: u64 = 0
+    let last: Option<TextRef> = .None
+    for row in rows {
+        let k = s.sym(style * 20 + std.num.min(19, context))?
+        context = if k >= 238 { 3 } else { k }
+        let text = TextRef { lent: false, at: texts.seen }
+        if k == 1 {
+            text = last ?? fail Bad { why: "no row before" }
+        } else if k == 2 || k >= 240 && k <= 253 {
+            let i = if k == 2 { 0 } else { k - 239 }
+            need(i < r.recent[row].len(), "recent list is shorter")?
+            text = r.recent[row][i]
+        } else if k == 3 {
+            let back = s.num(200 + style)?
+            need(back < texts.seen, "no such text")?
+            text.at = texts.seen - 1 - back
+        } else if k == 238 {
+            need(r.grows, "no layer above")?
+            if !lent.ready { if r.tile_above is .Some(tile) { lent.fill(mut s, tile, r.source)? } }
+            r.last_lent += 1 + s.zig(277)?
+            need(r.last_lent >= 0 && r.last_lent < lent.words.len().to_i64(), "no such text above")?
+            text = TextRef { lent: true, at: r.last_lent.to_u64() }
+        } else if k > 3 {
+            need(k < 4 + OWN && k - 4 < own.len(), "no such text in this column")?
+            text = own[k - 4]
+        }
+        cells[row] = if text.lent { .Text(lent.words[text.at]) } else { texts.at(text.at)? }
+        if own.len() < OWN && !own.contains(text) { own.push(text) }
+        to_front(mut r.recent[row], text)
+        last = .Some(text)
+    }
+}
+
+/// Puts a text at the front of a row's recent list.
+priv fn to_front(mut recent: Vec<TextRef>, text: TextRef) {
+    let at: u64 = recent.find_index({ t => t == text }) ?? recent.len()
+    if at == recent.len() && at < RECENT { recent.push(text) }
+    at = std.num.min(at, RECENT - 1)
+    while at > 0 {
+        recent[at] = recent[at - 1]
+        at -= 1
+    }
+    recent[0] = text
+}
+
+/// Numbers with few digits: whole numbers over a power of ten. Style 8 sends the steps between them.
+priv fn read_decimals(mut s: Stream, style: u64, mut cells: Vec<Cell>, rows: Vec<u64>) fails { Bad } {
+    let scale: f64 = 1.0
+    let zeros = s.pick(258, 9)?
+    for _ in 0..zeros { scale *= 10.0 }
+    let size: u64 = 0
+    let total: i64 = 0
+    for row in rows {
+        let u = s.num(style * 20 + std.num.min(19, size))?
+        size = bits(u)
+        total = zigzag(u) + (if style == 8 { total } else { 0 })
+        need(total.abs() < 1 << 53, "number too large")?
+        cells[row] = .Number(total.to_f64() / scale)
+    }
+}
+
+/// Any other numbers: the 64 bits of each, told from a guess.
+priv fn ColumnReader.exact(mut r: ColumnReader, mut s: Stream, mut cells: Vec<Cell>, rows: Vec<u64>) fails { Bad } {
+    let along = s.pick(259, 1)? == 1
+    let factor = if along { finite(s.plain(24)? << 40)? } else { 0.0 }
+    if along && r.reaches.len() == 0 { r.reaches = r.layer.shapes.reaches(r.layer.extent) }
+    let guess: u64 = 0
+    for row in rows {
+        let context: u64 = 0
+        if along {
+            let reach = r.reaches[row]
+            guess = (reach.length * factor).to_bits()
+            context = std.num.min(9, bits(reach.length.to_u64()) / 2) + (if reach.cut { 10 } else { 0 })
+        }
+        let step = s.sym(180 + context)?
+        let n = (step + 1) / 2
+        need(n <= 64, "symbol out of range")?
+        let off = if n > 0 { (1 << (n - 1)) + s.plain(n - 1)? } else { 0 }
+        let next = if step % 2 == 1 { (try guess.checked_sub(off)).ok() } else { (try guess.checked_add(off)).ok() }
+        guess = next ?? fail Bad { why: "number out of range" }
+        cells[row] = .Number(finite(guess)?)
+    }
+}
+
+priv fn finite(bits: u64) -> f64 fails { Bad } {
+    let v = std.f64.from_bits(bits)
+    need(v.is_finite(), "not a finite number")?
+    v
+}

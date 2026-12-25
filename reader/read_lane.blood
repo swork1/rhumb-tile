@@ -1,0 +1,272 @@
+/// Reads a lane from the drawing half, the other half and the language parts of a piece (sections 4 and 6 of the spec).
+namespace rhumb_tile
+
+const EXTENT_MOST: u64 = 1 << 16
+const LAYERS_MOST: u64 = 4096
+/// How many things a lane of a piece may hold: places, points, triangles, what a feature has for a property,
+/// and so on. The spec allows more, and a reader to refuse what does not fit in memory.
+const ROOM: u64 = 1 << 26
+
+/// Where the parts of one lane are in the file.
+pub struct LaneParts {
+    pub drawing: Range,
+    pub other: Range,
+    /// One for each language part of the piece.
+    pub speech: Vec<SpeechPart>,
+}
+
+@derive(Copy)
+pub struct SpeechPart {
+    /// The language, by its number in the description.
+    pub language: u64,
+    pub at: Range,
+}
+
+/// `above` is this lane of the tile above the piece's own place, if there is one.
+pub fn read_lane(file: MapFile, mut words: Words, piece: Piece, parts: LaneParts, above: Option<view Tile>) -> Lane fails { Bad } {
+    let lane = Lane { spots: [], tiles: [] }
+    let room = lane.read_drawing(file, mut words, piece, file.part(parts.drawing), above)?
+    room = lane.read_other(file.tables, mut words, file.part(parts.other), above, room)?
+    for part in parts.speech {
+        room = lane.read_language(file.tables, mut words, part.language, file.part(part.at), above, room)?
+    }
+    for tile in lane.tiles { for layer in tile.layers { check_names(layer)? } }
+    lane
+}
+
+/// No property may come twice from one part of a piece, or from two parts.
+priv fn check_names(layer: Layer) fails { Bad } {
+    let names: Vec<u64> = []
+    for columns in layer.columns { for column in columns.list { names.push(column.name) } }
+    names.sort()
+    for i in 1..names.len() { need(names[i - 1] != names[i], "a property named twice")? }
+}
+
+/// How long the texts of a lane are, before packing and after it (0: not packed).
+@derive(Copy)
+priv struct TextSizes {
+    plain: u64,
+    packed: u64,
+}
+
+priv fn TextSizes.read(mut b: Bytes) -> TextSizes fails { Bad } {
+    let plain = b.varint()?
+    need(plain <= TEXT_BYTES_MOST, "too much text")?
+    TextSizes { plain, packed: if plain > 0 { b.varint()? } else { 0 } }
+}
+
+priv fn TextSizes.read_texts(sizes: TextSizes, mut b: Bytes, mut words: Words) -> Vec<Cell> fails { Bad } {
+    if sizes.packed == 0 { return read_texts(b.take(sizes.plain)?, mut words)? }
+    read_texts(unpack(b.take(sizes.packed)?, sizes.plain)?, mut words)?
+}
+
+priv struct LayerName {
+    name: u64,
+    extent: i64,
+    version: u64,
+}
+
+priv fn read_layer_names(mut b: Bytes, mut words: Words) -> Vec<LayerName> fails { Bad } {
+    let names: Vec<LayerName> = []
+    for _ in 0..b.varint()? {
+        let length = b.varint()?
+        let text = (try std.bytes.to_str(b.take(length)?)).ok() ?? fail Bad { why: "text is not UTF-8" }
+        let extent = b.varint()?
+        need(extent >= 1 && extent <= EXTENT_MOST, "bad extent")?
+        names.push(LayerName { name: words.number(text), extent: extent.to_i64(), version: b.varint()? })
+    }
+    names
+}
+
+/// The drawing half: which places there are, their layers, shapes, and the properties to draw with.
+priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece: Piece, bytes: [u8], above: Option<view Tile>) -> u64 fails { Bad } {
+    let b = Bytes.new(bytes)
+    let sizes = TextSizes.read(mut b)?
+    let shapes_head = StreamHead.read(mut b, file.tables.shapes, file.tables.shape_uses)?
+    let facts_head = StreamHead.read(mut b, file.tables.properties, file.tables.drawing_uses)?
+    let names = read_layer_names(mut b, mut words)?
+    let cells = sizes.read_texts(mut b, mut words)?
+    let shapes_at = b.skip(shapes_head.length)?
+    let facts_at = b.skip(facts_head.length)?
+    need(b.left() == 0, "lane too long")?
+    let shapes = Stream.start(move shapes_head, file.tables.shapes, bytes[shapes_at.start..shapes_at.end], 0)?
+    let facts = Stream.start(move facts_head, file.tables.properties, bytes[facts_at.start..facts_at.end], ROOM)?
+    let last = if piece.grows { file.about.band(piece.place.z).last } else { piece.place.z }
+    let used: u64 = 0
+    lane.spots.push(Spot { place: piece.place, some: 0, tile: .None })
+    let at: u64 = 0
+    while at < lane.spots.len() {
+        let spot = lane.spots[at]
+        facts.spend(1)?
+        let there = facts.pick(281, 1)? == 1
+        if spot.place.z < file.about.max {
+            spot.some = facts.num(280)?
+            need(spot.some < 16, "bad places below")?
+            if spot.place.z < last {
+                for q in 0..4 {
+                    if spot.some >> q & 1 == 1 { lane.spots.push(Spot { place: spot.place.below(q), some: 0, tile: .None }) }
+                }
+            }
+        }
+        if there {
+            let layers = facts.num(282)?
+            let bring = facts.num(290)?
+            need(layers <= LAYERS_MOST && bring <= cells.len() - used, "too many layers or texts")?
+            let texts = TileTexts.new(cells.view_of()[used..used + bring])
+            used += bring
+            let heads = read_heads(mut facts, names, layers)?
+            let tile = read_tile(mut shapes, mut facts, mut texts, spot.place, heads, lane.tile_above(spot.place, above))?
+            spot.tile = .Some(lane.tiles.len())
+            lane.tiles.push(tile)
+        }
+        lane.spots[at] = spot
+        at += 1
+    }
+    need(used == cells.len(), "texts left over")?
+    shapes.done()?
+    facts.done()?
+    facts.room
+}
+
+
+/// What a tile says about its layers, before their shapes.
+priv fn read_heads(mut s: Stream, names: Vec<LayerName>, count: u64) -> Vec<Head> fails { Bad } {
+    let heads: Vec<Head> = []
+    let sums: [u64; 4] = [0; 4]
+    for _ in 0..count {
+        let which = s.num(283)?
+        need(which < names.len(), "no such layer name")?
+        let flags = s.num(284)?
+        need(flags < 128, "unknown flags")?
+        let start_mode = flags >> 4 & 3
+        let sizes: [u64; 4] = [s.num(285)?, s.num(286)?, s.num(287)?, s.num(288)?]
+        for i in 0..4 {
+            sums[i] += sizes[i]
+            need(sums[i] <= MOST, "tile too large")?
+        }
+        s.spend(sizes[0] + sizes[1] + sizes[2] + sizes[3] + 1)?
+        let lowest = Point { x: 0, y: 0 }
+        if start_mode > 1 { lowest = Point { x: s.zig(289)?, y: s.zig(289)? } }
+        let name = names[which].name
+        need(!heads.any({ h => h.name == name }), "two layers with one name")?
+        heads.push(Head {
+            name, extent: names[which].extent, version: names[which].version,
+            has_properties: flags & 1 > 0, open_rings: flags & 2 > 0, wide: flags & 4 > 0, repeats: flags & 8 > 0,
+            grows: flags & 64 > 0, start_mode,
+            features: sizes[0], points: sizes[1], parts: sizes[2], triangles: sizes[3], lowest,
+        })
+    }
+    heads
+}
+
+/// The shapes of each layer, and its properties in the drawing half.
+priv fn read_tile(
+    mut shapes: Stream, mut facts: Stream, mut texts: TileTexts, place: Place, heads: Vec<Head>, above: Option<view Tile>,
+) -> Tile fails { Bad } {
+    let tile = Tile { place, layers: [] }
+    let lent = Lent.new()
+    for head in heads {
+        let parts = AboveParts.none()
+        if head.grows {
+            let .Some(over) = above else { fail Bad { why: "no layer above" } }
+            let .Some(from) = over.layer(head.name, head.extent) else { fail Bad { why: "no layer above" } }
+            facts.spend(from.shapes.points.len())?
+            parts = AboveParts.from_layer(from.shapes, head.extent, place.x % 2, place.y % 2)
+        }
+        let layer = Layer {
+            name: head.name, extent: head.extent, version: head.version, grows: head.grows,
+            shapes: read_shapes(mut shapes, head, move parts)?, ids: [], columns: [],
+        }
+        if head.has_properties {
+            let list = read_columns(mut facts, mut texts, mut lent, .Drawing, layer, above)?
+            layer.columns.push(Columns { source: .Drawing, list })
+        }
+        tile.layers.push(layer)
+    }
+    texts.done()?
+    tile
+}
+
+/// The other half: the other properties, and the ids.
+priv fn Lane.read_other(mut lane: Lane, tables: Tables, mut words: Words, bytes: [u8], above: Option<view Tile>, room: u64) -> u64 fails { Bad } {
+    let b = Bytes.new(bytes)
+    let sizes = TextSizes.read(mut b)?
+    let facts_head = StreamHead.read(mut b, tables.properties, tables.other_uses)?
+    let ids_head = StreamHead.read(mut b, tables.properties, tables.other_uses)?
+    let cells = sizes.read_texts(mut b, mut words)?
+    let facts_at = b.skip(facts_head.length)?
+    let ids_at = b.skip(ids_head.length)?
+    need(b.left() == 0, "lane too long")?
+    let facts = Stream.start(move facts_head, tables.properties, bytes[facts_at.start..facts_at.end], room)?
+    let ids = Stream.start(move ids_head, tables.properties, bytes[ids_at.start..ids_at.end], 0)?
+    lane.read_part(mut facts, .Other, cells, above)?
+    for i in 0..lane.tiles.len() {
+        for j in 0..lane.tiles[i].layers.len() {
+            let over = lane.tile_above(lane.tiles[i].place, above)
+            let found = layer_ids(mut ids, lane.tiles[i].layers[j], over)?
+            lane.tiles[i].layers[j].ids = found
+        }
+    }
+    ids.done()?
+    facts.room
+}
+
+/// `top` is the tile above the first place of this lane.
+priv fn Lane.tile_above(lane: Lane, place: Place, top: Option<view Tile>) -> Option<view Tile> from { lane, top } {
+    if place == lane.spots[0].place { top } else { lane.tile(place.above(1)) }
+}
+
+/// The part of one language.
+priv fn Lane.read_language(mut lane: Lane, tables: Tables, mut words: Words, language: u64, bytes: [u8], above: Option<view Tile>, room: u64) -> u64 fails { Bad } {
+    let b = Bytes.new(bytes)
+    let sizes = TextSizes.read(mut b)?
+    let head = StreamHead.read(mut b, tables.properties, tables.other_uses)?
+    let cells = sizes.read_texts(mut b, mut words)?
+    let at = b.skip(head.length)?
+    need(b.left() == 0, "lane too long")?
+    let facts = Stream.start(move head, tables.properties, bytes[at.start..at.end], room)?
+    lane.read_part(mut facts, .Language(language), cells, above)?
+    facts.room
+}
+
+/// The properties of the other half, or of one language, for every tile.
+priv fn Lane.read_part(mut lane: Lane, mut s: Stream, source: Source, cells: Vec<Cell>, above: Option<view Tile>) fails { Bad } {
+    let used: u64 = 0
+    for i in 0..lane.tiles.len() {
+        let bring = s.num(292)?
+        need(bring <= cells.len() - used, "too many texts")?
+        let texts = TileTexts.new(cells.view_of()[used..used + bring])
+        used += bring
+        let found = lane.tile_columns(mut s, mut texts, source, i, above)?
+        for j in 0..found.len() {
+            lane.tiles[i].layers[j].columns.push(Columns { source, list: std.mem.take(mut found[j]) })
+        }
+        texts.done()?
+    }
+    need(used == cells.len(), "texts left over")?
+    s.done()?
+}
+
+/// The columns of each layer of a tile. A layer may have none in this part.
+priv fn Lane.tile_columns(
+    lane: Lane, mut s: Stream, mut texts: TileTexts, source: Source, tile: u64, top: Option<view Tile>,
+) -> Vec<Vec<Column>> fails { Bad } {
+    let layers = lane.tiles[tile].layers.view_of()
+    let above = lane.tile_above(lane.tiles[tile].place, top)
+    let some: Vec<bool> = []
+    for _ in layers { some.push(s.pick(294, 1)? == 1) }
+    let lent = Lent.new()
+    let found: Vec<Vec<Column>> = []
+    for j in 0..layers.len() {
+        found.push(if some[j] { read_columns(mut s, mut texts, mut lent, source, layers[j], above)? } else { [] })
+    }
+    found
+}
+
+/// The ids of a layer. `over` is the tile above.
+priv fn layer_ids(mut s: Stream, layer: Layer, over: Option<view Tile>) -> Vec<u64> fails { Bad } {
+    if layer.grows && over is .Some(tile) {
+        if tile.layer(layer.name, layer.extent) is .Some(from) { return read_ids(mut s, layer.shapes.features, from.ids)? }
+    }
+    read_ids(mut s, layer.shapes.features, [])?
+}

@@ -1,0 +1,171 @@
+/// Turns the triangles of a shape into a walk around it (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// Where the walk crosses to a hole.
+@derive(Copy)
+pub struct Crossing {
+    /// The stop after which it does.
+    pub stop: u64,
+    pub ring: u64,
+    /// The corner of the hole it comes to, counted from the first in its ring.
+    pub corner: u64,
+}
+
+pub struct Folds {
+    /// The corner at each stop.
+    pub corners: Vec<u64>,
+    pub crossings: Vec<Crossing>,
+    /// The triangles, in the order a reader makes them.
+    pub triangles: Vec<Folded>,
+}
+
+/// A triangle between three stops, which go up.
+@derive(Copy)
+pub struct Folded {
+    /// `NONE` when it is whatever stop the walk has open there.
+    a: u64,
+    b: u64,
+    pub c: u64,
+    pub drawn: bool,
+}
+
+/// A shape on its own: all its rings, one after another.
+pub struct Shape {
+    pub points: Vec<rhumb_tile.Point>,
+    pub rings: Vec<rhumb_tile.Run>,
+}
+
+/// The walk around a shape, or `.None` when it has no triangles.
+pub fn Folds.of(shape: Shape) -> Option<Folds> fails { Unfit } {
+    let cutter = Cutter.cut(shape.points, shape.rings)
+    if !cutter.drawn.any({ d => d }) { return .None }
+    let (corners, places) = stops_in_order(cutter, shape)?
+    let folds = Folds { corners, crossings: [], triangles: [] }
+    for i in 0..cutter.drawn.len() {
+        let places_of: Vec<u64> = []
+        for stop in cutter.triangle(i) {
+            fits(stop != NONE, CANNOT_FOLD)?
+            places_of.push(places[stop])
+        }
+        places_of.sort()
+        folds.triangles.push(Folded { a: places_of[0], b: places_of[1], c: places_of[2], drawn: cutter.drawn[i] })
+    }
+    for corner in cutter.lost { folds.visit_lost(shape, corner) }
+    let stops = shape.points.len() + 2 * (shape.rings.len() - 1)
+    fits(folds.corners.len() == stops && folds.triangles.len() == stops - 2, CANNOT_FOLD)?
+    folds.find_crossings(shape)?
+    folds.triangles.sort_by { x, y => x.c.cmp(y.c).then(y.b.cmp(x.b)) }
+    .Some(folds)
+}
+
+const CANNOT_FOLD: str = "an area cannot be cut into triangles"
+
+/// The walk of the cutter, from the first corner of the outline to its last, and where in it each stop is.
+priv fn stops_in_order(cutter: Cutter, shape: Shape) -> (Vec<u64>, Vec<u64>) fails { Unfit } {
+    // The cutter can go either way round. The first corner has several stops when holes are linked to it.
+    let forward = false
+    let first = NONE
+    for i in 0..cutter.stops.len() {
+        let stop = cutter.stops[i]
+        if stop.corner == 0 && cutter.stops[stop.next].corner == 1 { forward = true }
+    }
+    let last = shape.rings[0].len() - 1
+    for i in 0..cutter.stops.len() {
+        let stop = cutter.stops[i]
+        let before = if forward { stop.prev } else { stop.next }
+        if stop.corner == 0 && cutter.stops[before].corner == last { first = i }
+    }
+    fits(first != NONE, CANNOT_FOLD)?
+    let corners: Vec<u64> = []
+    let places: Vec<u64> = Vec.filled(cutter.stops.len(), NONE)
+    let at = first
+    for _ in 0..cutter.stops.len() {
+        places[at] = corners.len()
+        corners.push(cutter.stops[at].corner)
+        at = if forward { cutter.stops[at].next } else { cutter.stops[at].prev }
+        if at == first { break }
+    }
+    (corners, places)
+}
+
+/// Visits a hole that the cutter could not reach, from the nearest stop. None of its triangles are drawn.
+priv fn Folds.visit_lost(mut f: Folds, shape: Shape, corner: u64) {
+    let ring = shape.rings[shape.ring_of(corner)]
+    let count = ring.len()
+    let near: u64 = 1
+    for i in 1..f.corners.len() - 1 {
+        if shape.distance(f.corners[i], corner) < shape.distance(f.corners[near], corner) { near = i }
+    }
+    // What came after the nearest stop moves up. A triangle that ends at that stop stays, the others go on from
+    // its second visit.
+    for t in mut f.triangles { t = Folded { a: moved(t.a, t.c, near, count + 2), b: moved(t.b, t.c, near, count + 2), c: moved(t.c, 0, near, count + 2), drawn: t.drawn } }
+    let corners: Vec<u64> = []
+    for i in 0..near + 1 { corners.push(f.corners[i]) }
+    for i in 0..count + 1 { corners.push(ring.start + (corner - ring.start + i) % count) }
+    for i in near..f.corners.len() { corners.push(f.corners[i]) }
+    f.corners = corners
+    let back = near + count + 2
+    for c in near + 2..back + 1 { f.triangles.push(Folded { a: near, b: c - 1, c, drawn: false }) }
+    f.triangles.push(Folded { a: NONE, b: near, c: back, drawn: false })
+}
+
+/// Where stop `p` of a triangle that ends at `c` is, once `more` stops come after the stop `near`.
+priv fn moved(p: u64, c: u64, near: u64, more: u64) -> u64 {
+    if p != NONE && (p > near || p == near && c > near) { p + more } else { p }
+}
+
+pub fn Shape.distance(shape: Shape, a: u64, b: u64) -> i64 {
+    let (p, q) = (shape.points[a], shape.points[b])
+    (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)
+}
+
+/// Which ring a corner is in.
+pub fn Shape.ring_of(shape: Shape, corner: u64) -> u64 {
+    let low: u64 = 0
+    let high = shape.rings.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if shape.rings[middle].start <= corner { low = middle } else { high = middle }
+    }
+    low
+}
+
+/// A ring that the walk is on: the next corner, and how many stops are left.
+@derive(Copy)
+priv struct Lap {
+    ring: u64,
+    next: u64,
+    left: u64,
+}
+
+/// Goes along the walk and finds where it crosses to a hole. It must be a walk that a reader can follow.
+priv fn Folds.find_crossings(mut f: Folds, shape: Shape) fails { Unfit } {
+    let seen: Vec<bool> = Vec.filled(shape.rings.len(), false)
+    seen[0] = true
+    let laps: Vec<Lap> = [Lap { ring: 0, next: 0, left: shape.rings[0].len() }]
+    let stop: u64 = 0
+    while laps.len() > 0 {
+        let top = laps.len() - 1
+        let lap = laps[top]
+        if lap.left == 0 {
+            laps.truncate(top)
+            continue
+        }
+        let ring = shape.rings[lap.ring]
+        fits(stop < f.corners.len() && f.corners[stop] == ring.start + lap.next, CANNOT_FOLD)?
+        stop += 1
+        if stop < f.corners.len() {
+            let other = shape.ring_of(f.corners[stop])
+            if !seen[other] {
+                // After the hole the walk comes back to this same corner.
+                seen[other] = true
+                let corner = f.corners[stop] - shape.rings[other].start
+                f.crossings.push(Crossing { stop: stop - 1, ring: other, corner })
+                laps.push(Lap { ring: other, next: corner, left: shape.rings[other].len() + 1 })
+                continue
+            }
+        }
+        laps[top] = Lap { ring: lap.ring, next: (lap.next + 1) % ring.len(), left: lap.left - 1 }
+    }
+    fits(stop == f.corners.len() && f.crossings.len() == shape.rings.len() - 1, CANNOT_FOLD)?
+}

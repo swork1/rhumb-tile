@@ -1,0 +1,97 @@
+namespace rhumb_tile_writer
+
+/// A ring around a middle whose sides never cross. With `back`, it goes the other way round.
+fn star(mut x: u64, middle: (i64, i64), count: u64, least: u64, most: u64, back: bool) -> Vec<(i64, i64)> {
+    let ring: Vec<(i64, i64)> = []
+    for i in 0..count {
+        let turn = (if back { count - i } else { i }).to_f64() / count.to_f64() * 6.283185307179586
+        let far = (least + next(mut x) % (most - least + 1)).to_f64()
+        ring.push((middle.0 + (turn.cos() * far).round().to_i64(), middle.1 + (turn.sin() * far).round().to_i64()))
+    }
+    ring
+}
+
+/// Twice the size of all triangles.
+fn filled(shapes: rhumb_tile.Shapes) -> i64 {
+    let sum: i64 = 0
+    for t in shapes.triangles { sum += rhumb_tile.turn(t.a, t.b, t.c).abs() }
+    sum
+}
+
+/// Twice the size of the outlines, less that of the holes.
+fn size_of(shapes: rhumb_tile.Shapes) -> i64 {
+    let roles = roles_of(shapes)
+    let sum: i64 = 0
+    for i in 0..roles.len() {
+        let size = twice_size(shapes.points_of(shapes.parts[i])).abs()
+        if roles[i] == .Outline { sum += size }
+        if roles[i] == .Hole { sum -= size }
+    }
+    sum
+}
+
+test "the triangles of an area fill exactly that area, holes left open" {
+    let x: u64 = 3
+    for round in 0..40 {
+        let d = Drawing.new()
+        let rings: Vec<Vec<(i64, i64)>> = [star(mut x, (2000, 2000), 8 + round * 6, 1400, 2000, false)]
+        for i in 0..round % 9 {
+            let middle = (1500 + (i % 3 * 500).to_i64(), 1500 + (i / 3 * 500).to_i64())
+            rings.push(star(mut x, middle, 4 + next(mut x) % 40, 100, 200, true))
+        }
+        d.add(3, rings, false)
+        d.add(3, [star(mut x, (9000, 100), 5, 20, 90, true)], round % 2 == 0)
+        let written = write_shapes(d.shapes, 4096)?
+        assert comes_back(written, d.shapes)?
+        assert filled(read_back(written)?) == size_of(d.shapes)
+    }
+}
+
+test "areas that cross themselves, and holes that are not inside, still come back" {
+    let x: u64 = 21
+    let some: u64 = 0
+    for round in 0..150 {
+        let d = Drawing.new()
+        for _ in 0..3 {
+            let rings: Vec<Vec<(i64, i64)>> = []
+            let sizes: Vec<u64> = [5, 20, 300, 4000]
+            let size = sizes[next(mut x) % 4]
+            for _ in 0..1 + next(mut x) % 5 {
+                let ring: Vec<(i64, i64)> = []
+                for _ in 0..3 + next(mut x) % (if round % 10 == 0 { 120 } else { 12 }) {
+                    ring.push(((next(mut x) % size).to_i64(), (next(mut x) % size).to_i64()))
+                }
+                rings.push(ring)
+            }
+            d.add(3, rings, false)
+        }
+        let written = write_shapes(d.shapes, 4096)?
+        assert comes_back(written, d.shapes)?
+        some += read_back(written)?.triangles.len()
+    }
+    assert some > 1000
+}
+
+test "of very many holes only the largest are kept open" {
+    let d = Drawing.new()
+    let rings: Vec<Vec<(i64, i64)>> = [[(0, 0), (4000, 0), (4000, 4000), (0, 4000)]]
+    for i in 0..600 {
+        let (left, top) = (10 + (i % 25 * 150).to_i64(), 10 + (i / 25 * 150).to_i64())
+        let size = 5 + (i / 6).to_i64()
+        rings.push([(left, top), (left, top + size), (left + size, top + size), (left + size, top)])
+    }
+    d.add(3, rings, false)
+    let roles = roles_of(d.shapes)
+    assert roles[1] == .LeftOut && roles[600] == .Hole
+    let written = write_shapes(d.shapes, 4096)?
+    assert comes_back(written, d.shapes)? && filled(read_back(written)?) == size_of(d.shapes)
+}
+
+test "an area without a size has no triangles" {
+    let d = Drawing.new()
+    d.add(3, [[(0, 0), (10, 10), (20, 20), (5, 5)]], false)
+    d.add(3, [[(7, 7)]], false)
+    d.add(3, [[]], false)
+    let written = write_shapes(d.shapes, 4096)?
+    assert comes_back(written, d.shapes)? && written.head.triangles == 0
+}

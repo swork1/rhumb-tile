@@ -71,7 +71,7 @@ pub fn Symbols.sorted(s: Symbols) -> Vec<u32> {
 /// About how many bits this takes once it is packed, as if the odds were found out on the way. Used to
 /// choose between ways to store the same thing.
 pub fn Symbols.rough_bits(s: Symbols) -> f64 {
-    let bits = (8 * s.plain.len()).to_f64()
+    let bits = (8 * s.plain.len() - (8 - s.taken) % 8).to_f64()
     let alike: u64 = 0
     let context: u64 = 0
     let last: u32 = 0

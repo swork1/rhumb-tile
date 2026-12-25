@@ -1,0 +1,121 @@
+/// What to do with a ring that has no corner to cut off (see `cutter.blood`).
+namespace rhumb_tile_writer
+
+/// Cuts off places where two sides cross right after each other.
+pub fn Cutter.cure(mut c: Cutter, first: u64) -> u64 {
+    let start = first
+    let p = first
+    let cured = false
+    while true {
+        let a = c.nodes[p].prev
+        let after = c.nodes[p].next
+        let b = c.nodes[after].next
+        if c.cross_over(a, p, after, b, false) && c.looks_inside(a, b) && c.looks_inside(b, a) {
+            c.take_off(after, false)
+            c.take_off(p, true)
+            p = b
+            start = b
+            cured = true
+        }
+        p = c.nodes[p].next
+        if p == start { break }
+    }
+    if cured { c.drop_flat(p, p) } else { p }
+}
+
+/// Cuts a ring in two along a line between two corners. If there is none, what is left is taken off undrawn.
+pub fn Cutter.cut_in_half(mut c: Cutter, start: u64) {
+    let a = start
+    while true {
+        let b = c.nodes[c.nodes[a].next].next
+        while b != c.nodes[a].prev {
+            if c.nodes[a].corner != c.nodes[b].corner && c.can_cut(a, b) {
+                let twin = c.split(a, b)
+                let mine = c.drop_flat(a, c.nodes[a].next)
+                let other = c.drop_flat(twin, c.nodes[twin].next)
+                c.halves.push(other)
+                c.halves.push(mine)
+                return
+            }
+            b = c.nodes[b].next
+        }
+        a = c.nodes[a].next
+        if a == start { break }
+    }
+    while c.nodes[a].prev != c.nodes[a].next {
+        let next = c.nodes[a].next
+        c.take_off(a, false)
+        a = next
+    }
+}
+
+/// Whether the line from `a` to `b` stays inside the ring.
+priv fn Cutter.can_cut(c: Cutter, a: u64, b: u64) -> bool {
+    let (na, nb) = (c.nodes[a], c.nodes[b])
+    if c.nodes[na.next].corner == nb.corner { return false }
+    let same_spot = na.at == nb.at && c.bend(na.prev, a, na.next) > 0 && c.bend(nb.prev, b, nb.next) > 0
+    if !same_spot {
+        if !c.looks_inside(a, b) || !c.looks_inside(b, a) { return false }
+        if c.bend(na.prev, a, nb.prev) == 0 && c.bend(a, nb.prev, b) == 0 { return false }
+    }
+    !c.hits_side(a, b) && (same_spot || c.has_middle_inside(a, b))
+}
+
+/// Whether the sides from `a` to `b` and from `p` to `q` cross; with `touch`, also when they only touch.
+priv fn Cutter.cross_over(c: Cutter, a: u64, b: u64, p: u64, q: u64, touch: bool) -> bool {
+    let ways = [c.bend(a, b, p), c.bend(a, b, q), c.bend(p, q, a), c.bend(p, q, b)]
+    if (ways[0] > 0 && ways[1] < 0 || ways[0] < 0 && ways[1] > 0) && (ways[2] > 0 && ways[3] < 0 || ways[2] < 0 && ways[3] > 0) { return true }
+    if !touch { return false }
+    ways[0] == 0 && c.is_between(a, p, b) || ways[1] == 0 && c.is_between(a, q, b) ||
+        ways[2] == 0 && c.is_between(p, a, q) || ways[3] == 0 && c.is_between(p, b, q)
+}
+
+/// Whether `m`, which is on one line with `a` and `b`, is between them.
+priv fn Cutter.is_between(c: Cutter, a: u64, m: u64, b: u64) -> bool {
+    let (p, q, r) = (c.nodes[a].at, c.nodes[m].at, c.nodes[b].at)
+    q.x <= std.num.max(p.x, r.x) && q.x >= std.num.min(p.x, r.x) && q.y <= std.num.max(p.y, r.y) && q.y >= std.num.min(p.y, r.y)
+}
+
+priv fn Cutter.hits_side(c: Cutter, a: u64, b: u64) -> bool {
+    let (na, nb) = (c.nodes[a], c.nodes[b])
+    let low = rhumb_tile.Point { x: std.num.min(na.at.x, nb.at.x), y: std.num.min(na.at.y, nb.at.y) }
+    let high = rhumb_tile.Point { x: std.num.max(na.at.x, nb.at.x), y: std.num.max(na.at.y, nb.at.y) }
+    let p = a
+    while true {
+        let from = c.nodes[p]
+        let to = c.nodes[from.next]
+        let apart = from.at.x > high.x && to.at.x > high.x || from.at.x < low.x && to.at.x < low.x ||
+            from.at.y > high.y && to.at.y > high.y || from.at.y < low.y && to.at.y < low.y
+        let shares = from.corner == na.corner || to.corner == na.corner || from.corner == nb.corner || to.corner == nb.corner
+        if !apart && !shares && c.cross_over(p, from.next, a, b, true) { return true }
+        p = from.next
+        if p == a { break }
+    }
+    false
+}
+
+/// Whether the line from `a` to `b` leaves `a` on the inside.
+pub fn Cutter.looks_inside(c: Cutter, a: u64, b: u64) -> bool {
+    let (prev, next) = (c.nodes[a].prev, c.nodes[a].next)
+    if c.bend(prev, a, next) < 0 { c.bend(a, b, next) >= 0 && c.bend(a, prev, b) >= 0 }
+        else { c.bend(a, b, prev) < 0 || c.bend(a, next, b) < 0 }
+}
+
+priv fn Cutter.has_middle_inside(c: Cutter, a: u64, b: u64) -> bool {
+    let (from, to) = (c.nodes[a].at, c.nodes[b].at)
+    let x = (from.x + to.x).to_f64() / 2.0
+    let y = (from.y + to.y).to_f64() / 2.0
+    let inside = false
+    let p = a
+    while true {
+        let next = c.nodes[p].next
+        let (m, n) = (c.nodes[p].at, c.nodes[next].at)
+        if (m.y.to_f64() > y) != (n.y.to_f64() > y) {
+            let side = (n.x - m.x).to_f64() * (y - m.y.to_f64()) / (n.y - m.y).to_f64() + m.x.to_f64()
+            if x < side { inside = !inside }
+        }
+        p = next
+        if p == a { break }
+    }
+    inside
+}

@@ -20,8 +20,8 @@ fn Drawing.add(mut d: Drawing, kind: u64, parts: Vec<Vec<(i64, i64)>>, open: boo
     })
 }
 
-/// Packs the shapes, reads them back, and says whether they are the same.
-fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails { rhumb_tile.Bad } {
+/// Packs the shapes and reads them back.
+fn read_back(written: WrittenShapes) -> rhumb_tile.Shapes fails { rhumb_tile.Bad } {
     let counts = Counts.new()
     counts.add(written.symbols, .Shapes)
     let learned = Learned.of(counts)
@@ -31,6 +31,12 @@ fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails {
     let s = rhumb_tile.Stream.start(move head, tables.shapes, packed.body, 0)?
     let back = rhumb_tile.read_shapes(mut s, written.head, rhumb_tile.AboveParts.none())?
     s.done()?
+    back
+}
+
+/// Whether the shapes are the same once they are packed and read back.
+fn comes_back(written: WrittenShapes, shapes: rhumb_tile.Shapes) -> bool fails { rhumb_tile.Bad } {
+    let back = read_back(written)?
     let roles = roles_of(shapes)
     if back.points != shapes.points || back.parts.len() != shapes.parts.len() || back.features.len() != shapes.features.len() { return false }
     for i in 0..shapes.parts.len() {

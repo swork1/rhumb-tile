@@ -50,7 +50,8 @@ priv struct Hole {
     entry: u64,
 }
 
-priv fn leftmost(points: Vec<Point>, ring: Run) -> u64 {
+/// Which corner of a ring is the lowest x, then the lowest y, then the first.
+pub fn leftmost(points: Vec<Point>, ring: Run) -> u64 {
     let best = ring.start
     for i in ring.start..ring.end {
         let p = points[i]
@@ -163,10 +164,10 @@ priv fn Fold.visit(mut f: Fold, mut s: Stream, mut out: Shapes, c: Point, after:
 }
 
 /// Twice the size of a triangle: above 0 when `a`, `b`, `c` turn one way, below 0 for the other.
-priv fn turn(a: Point, b: Point, c: Point) -> i64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+pub fn turn(a: Point, b: Point, c: Point) -> i64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
 
 /// Which way three corners turn, as 0, 1 (not at all) or 2.
-priv fn side(a: Point, b: Point, c: Point) -> u64 {
+pub fn side(a: Point, b: Point, c: Point) -> u64 {
     let way = turn(a, b, c)
     if way < 0 { 0 } else if way == 0 { 1 } else { 2 }
 }

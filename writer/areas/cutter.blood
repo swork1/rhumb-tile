@@ -1,0 +1,217 @@
+/// Cuts a shape into triangles, one corner at a time.
+///
+/// This folder follows Earcut by Mapbox (ISC License, see CREDITS.md), so that areas look the same as in
+/// viewers that cut them up themselves. It differs in one way: it keeps every corner it takes off, also the ones
+/// that Earcut drops without drawing a triangle, and where on the walk around the shape they were.
+namespace rhumb_tile_writer
+
+/// No node, stop or corner.
+const NONE: u64 = 0xffff_ffff
+
+/// A corner of what is still to be cut, in a ring of its own.
+@derive(Copy)
+pub struct Node {
+    /// Which corner of the shape it is.
+    pub corner: u64,
+    pub at: rhumb_tile.Point,
+    pub prev: u64,
+    pub next: u64,
+    /// Its place on a curve through all nodes. While holes are being linked: the block it is in.
+    pub curve: i64,
+    pub curve_prev: u64,
+    pub curve_next: u64,
+    /// Its place on the walk around the whole shape.
+    stop: u64,
+    /// The triangle ends on its left and on its right side, as the first of a list; see `Cutter.more_ends`.
+    left: u64,
+    right: u64,
+    /// A hole of a single point, which must not be dropped.
+    pub single: bool,
+}
+
+/// A stop on the walk around the whole shape, which nothing is taken out of.
+@derive(Copy)
+pub struct Stop {
+    pub corner: u64,
+    pub prev: u64,
+    pub next: u64,
+}
+
+pub struct Cutter {
+    pub nodes: Vec<Node>,
+    pub stops: Vec<Stop>,
+    /// For each corner that was taken off: the stops of its triangle, three each.
+    ends: Vec<u64>,
+    more_ends: Vec<u64>,
+    /// For each corner that was taken off: whether its triangle is drawn.
+    pub drawn: Vec<bool>,
+    /// The leftmost corners of holes that nothing could be linked to.
+    pub lost: Vec<u64>,
+    /// Halves that still have to be cut.
+    halves: Vec<u64>,
+    /// Whether [[Cutter.drop_flat]] took out anything.
+    dropped: bool,
+    /// Holes are being linked in, so `blocks` is in use.
+    linking: bool,
+    blocks: Vec<Block>,
+}
+
+/// Cuts a shape: the first ring is its outline, the others are holes. The rings follow each other in `points`.
+pub fn Cutter.cut(points: Vec<rhumb_tile.Point>, rings: Vec<rhumb_tile.Run>) -> Cutter {
+    let c = Cutter {
+        nodes: [], stops: [], ends: [], more_ends: [], drawn: [], lost: [], halves: [], dropped: false,
+        linking: false, blocks: [],
+    }
+    let start = c.ring(points, rings[0], true)
+    if start == NONE || c.nodes[start].next == c.nodes[start].prev { return c }
+    if rings.len() > 1 { start = c.link_holes(points, rings, start) }
+    let grid = Grid.of(points, rings)
+    c.cut_ears(start, grid)
+    while c.halves.len() > 0 {
+        let half = c.halves[c.halves.len() - 1]
+        c.halves.truncate(c.halves.len() - 1)
+        c.cut_ears(half, grid)
+    }
+    c.name_ends()
+    c
+}
+
+/// Links a ring up, the way round that is asked for, and gives its first corner.
+pub fn Cutter.ring(mut c: Cutter, points: Vec<rhumb_tile.Point>, ring: rhumb_tile.Run, clockwise: bool) -> u64 {
+    let size: i64 = 0
+    for i in 0..ring.len() {
+        let a = points[ring.start + i]
+        let b = points[ring.start + (i + ring.len() - 1) % ring.len()]
+        size += (b.x - a.x) * (a.y + b.y)
+    }
+    let last = NONE
+    for i in 0..ring.len() {
+        let corner = if clockwise == (size > 0) { ring.start + i } else { ring.end - 1 - i }
+        last = c.add(corner, points[corner], last)
+    }
+    if last != NONE && c.nodes[last].corner != ring.start { last = c.nodes[last].next }
+    last
+}
+
+priv fn Cutter.add(mut c: Cutter, corner: u64, at: rhumb_tile.Point, last: u64) -> u64 {
+    let n = c.nodes.len()
+    let stop = c.stops.len()
+    if last == NONE {
+        c.stops.push(Stop { corner, prev: stop, next: stop })
+        c.nodes.push(new_node(corner, at, stop, n, n))
+        return n
+    }
+    let after = c.nodes[last].next
+    let last_stop = c.nodes[last].stop
+    let after_stop = c.stops[last_stop].next
+    c.stops.push(Stop { corner, prev: last_stop, next: after_stop })
+    c.stops[after_stop].prev = stop
+    c.stops[last_stop].next = stop
+    c.nodes.push(new_node(corner, at, stop, last, after))
+    c.nodes[after].prev = n
+    c.nodes[last].next = n
+    n
+}
+
+priv fn new_node(corner: u64, at: rhumb_tile.Point, stop: u64, prev: u64, next: u64) -> Node {
+    Node { corner, at, prev, next, curve: 0, curve_prev: NONE, curve_next: NONE, stop, left: NONE, right: NONE, single: false }
+}
+
+/// Takes a corner off, and notes the triangle that this makes.
+pub fn Cutter.take_off(mut c: Cutter, n: u64, drawn: bool) {
+    let node = c.nodes[n]
+    if node.prev != node.next {
+        c.drawn.push(drawn)
+        let end = c.ends.len()
+        c.ends.append_copy([NONE, node.stop, NONE])
+        c.more_ends.append_copy([c.nodes[node.prev].left, NONE, c.nodes[node.next].right])
+        c.nodes[node.prev].left = end
+        c.nodes[node.next].right = end + 2
+    }
+    c.nodes[node.next].prev = node.prev
+    c.nodes[node.prev].next = node.next
+    if node.curve_prev != NONE { c.nodes[node.curve_prev].curve_next = node.curve_next }
+    if node.curve_next != NONE { c.nodes[node.curve_next].curve_prev = node.curve_prev }
+    if c.linking { c.widen_block(node.prev, node.next) }
+}
+
+/// Cuts from `a` to `b`. In one ring this makes two; between two rings it makes one. Gives the new twin of `b`.
+pub fn Cutter.split(mut c: Cutter, a: u64, b: u64) -> u64 {
+    let a2 = c.nodes.len()
+    let b2 = a2 + 1
+    let after = c.nodes[a].next
+    let before = c.nodes[b].prev
+    let from = c.nodes[a]
+    let to = c.nodes[b]
+    c.nodes.push(new_node(from.corner, from.at, from.stop, b2, after))
+    c.nodes.push(new_node(to.corner, to.at, to.stop, before, a2))
+    c.nodes[a2].left = from.left
+    c.nodes[a].left = NONE
+    c.nodes[b2].right = to.right
+    c.nodes[b].right = NONE
+    if c.linking {
+        // The walk now goes over to the hole and back, so both corners get a second stop.
+        let sa = c.stops.len()
+        let sb = sa + 1
+        let stop_after = c.stops[from.stop].next
+        let stop_before = c.stops[to.stop].prev
+        c.stops.push(Stop { corner: from.corner, prev: sb, next: stop_after })
+        c.stops.push(Stop { corner: to.corner, prev: stop_before, next: sa })
+        c.stops[from.stop].next = to.stop
+        c.stops[to.stop].prev = from.stop
+        c.stops[stop_after].prev = sa
+        c.stops[stop_before].next = sb
+        c.nodes[a2].stop = sa
+        c.nodes[b2].stop = sb
+    }
+    c.nodes[a].next = b
+    c.nodes[b].prev = a
+    c.nodes[after].prev = a2
+    c.nodes[before].next = b2
+    b2
+}
+
+/// Takes out corners that are on one line or in one spot, from `start` until `end`. When those are the same,
+/// it goes around until nothing is left to take out.
+pub fn Cutter.drop_flat(mut c: Cutter, start: u64, end: u64) -> u64 {
+    let full = start == end
+    let stop = end
+    let p = start
+    while true {
+        let again = false
+        let node = c.nodes[p]
+        if p != node.next && !node.single && (node.at == c.nodes[node.next].at || c.bend(node.prev, p, node.next) == 0) {
+            if full || p == stop { stop = node.prev }
+            c.dropped = true
+            c.take_off(p, false)
+            p = node.prev
+            again = true
+        } else if full || p != stop {
+            p = node.next
+            again = !full
+        }
+        if !again && p == stop { break }
+    }
+    stop
+}
+
+/// Which way three nodes turn: below 0 for a corner that can be cut off.
+pub fn Cutter.bend(c: Cutter, a: u64, b: u64, d: u64) -> i64 { bend_of(c.nodes[a].at, c.nodes[b].at, c.nodes[d].at) }
+
+pub fn bend_of(a: rhumb_tile.Point, b: rhumb_tile.Point, c: rhumb_tile.Point) -> i64 { - rhumb_tile.turn(a, b, c) }
+
+/// Fills in the stop of every triangle end, now that all are known.
+priv fn Cutter.name_ends(mut c: Cutter) {
+    for n in 0..c.nodes.len() {
+        for first in [c.nodes[n].left, c.nodes[n].right] {
+            let end = first
+            while end != NONE {
+                c.ends[end] = c.nodes[n].stop
+                end = c.more_ends[end]
+            }
+        }
+    }
+}
+
+/// The stops of the triangle that corner `i` was taken off with.
+pub fn Cutter.triangle(c: Cutter, i: u64) -> [u64; 3] { [c.ends[3 * i], c.ends[3 * i + 1], c.ends[3 * i + 2]] }

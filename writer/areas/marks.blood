@@ -1,0 +1,117 @@
+/// Writes the fold marks of areas (section 7 of the spec).
+namespace rhumb_tile_writer
+
+/// Cuts all shapes of an area into triangles. Gives how many stops they have, less two for each shape.
+pub fn ShapeWriter.fold_area(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, parts: rhumb_tile.Run) fails { Unfit } {
+    let shape = Shape { points: [], rings: [] }
+    for i in parts.start..parts.end {
+        if roles[i] == .LeftOut { continue }
+        if roles[i] == .Outline && shape.rings.len() > 0 {
+            w.fold_shape(shape)?
+            shape = Shape { points: [], rings: [] }
+        }
+        let start = shape.points.len()
+        for p in shapes.points_of(shapes.parts[i]) { shape.points.push(p) }
+        shape.rings.push(rhumb_tile.Run { start, end: shape.points.len() })
+    }
+    if shape.rings.len() > 0 { w.fold_shape(shape)? }
+}
+
+priv fn ShapeWriter.fold_shape(mut w: ShapeWriter, shape: Shape) fails { Unfit } {
+    let .Some(folds) = Folds.of(shape)? else {
+        w.out.sym(28, 1)
+        return
+    }
+    let how: u64 = 0
+    let said = marks(shape, folds, false)?
+    if said is .None {
+        how = 2
+        said = marks(shape, folds, true)?
+    }
+    let .Some(tokens) = said else { fail Unfit { why: CANNOT_FOLD.clone() } }
+    w.out.sym(28, how)
+    for each in tokens { w.out.num(each.0, each.1)? }
+    w.head.triangles += folds.triangles.len()
+}
+
+/// The walk as a list of contexts and numbers. When it is not `broken`, every triangle must turn the right way
+/// and be drawn; otherwise this gives `.None`.
+priv fn marks(shape: Shape, folds: Folds, broken: bool) -> Option<Vec<(u64, u64)>> fails { Unfit } {
+    let out: Vec<(u64, u64)> = []
+    let holes: Vec<u64> = []
+    for i in 1..shape.rings.len() { holes.push(i) }
+    if folds.crossings.len() > 0 { out.push((29, folds.crossings[0].stop + 1)) }
+    let stops = folds.corners.len()
+    let stack: Vec<u64> = []
+    let last: u64 = 0
+    let triangle: u64 = 0
+    let crossing: u64 = 0
+    for stop in 0..stops {
+        let first = triangle
+        while triangle < folds.triangles.len() && folds.triangles[triangle].c == stop { triangle += 1 }
+        let count = triangle - first
+        let n = stack.len()
+        fits(count == 0 || count < n, CANNOT_FOLD)?
+        let c = shape.points[folds.corners[stop]]
+        if stop + 1 < stops && n > 1 {
+            let a = shape.points[folds.corners[stack[n - 2]]]
+            let b = shape.points[folds.corners[stack[n - 1]]]
+            if broken || rhumb_tile.turn(a, b, c) >= 0 {
+                let after = shape.points[shape.after(folds.corners[stop])]
+                let under = if n > 2 { rhumb_tile.side(shape.points[folds.corners[stack[n - 3]]], a, c) } else { 3 }
+                let bend = 12 * rhumb_tile.side(b, c, after) + 4 * rhumb_tile.side(a, c, after)
+                out.push((462 + 108 * (std.num.min(stops, 5) - 3) + 36 * last + bend + under, count))
+            } else if count > 0 {
+                return .None
+            }
+        }
+        for i in 0..count {
+            let t = folds.triangles[first + i]
+            let (a, b) = (stack[n - 2 - i], stack[n - 1 - i])
+            fits(t.b == b && (t.a == a || t.a == NONE), CANNOT_FOLD)?
+            let way = rhumb_tile.turn(shape.points[folds.corners[a]], shape.points[folds.corners[b]], c)
+            if way == 0 { continue }
+            if broken { out.push((if way < 0 { 33 } else { 32 }, if t.drawn { 0 } else { 1 })) }
+                else if way < 0 || !t.drawn { return .None }
+        }
+        last = std.num.min(2, count)
+        stack.truncate(n - count)
+        stack.push(stop)
+        if crossing < folds.crossings.len() && folds.crossings[crossing].stop == stop {
+            cross(mut out, shape, folds, crossing, mut holes)
+            crossing += 1
+        }
+    }
+    fits(stack.len() == 2, CANNOT_FOLD)?
+    .Some(out)
+}
+
+/// The corner after one in its ring.
+priv fn Shape.after(shape: Shape, corner: u64) -> u64 {
+    let ring = shape.rings[shape.ring_of(corner)]
+    if corner + 1 < ring.end { corner + 1 } else { ring.start }
+}
+
+/// The leftmost corner of a ring.
+priv fn Shape.entry(shape: Shape, ring: u64) -> u64 {
+    shape.rings[ring].start + rhumb_tile.leftmost(shape.points, shape.rings[ring])
+}
+
+/// Says which of the `holes` still to visit the walk goes to, where in it, and how long until the next one.
+priv fn cross(mut out: Vec<(u64, u64)>, shape: Shape, folds: Folds, number: u64, mut holes: Vec<u64>) {
+    let crossing = folds.crossings[number]
+    let from = folds.corners[crossing.stop]
+    let mine = shape.distance(from, shape.entry(crossing.ring))
+    let rank: u64 = 0
+    let left: Vec<u64> = []
+    for i in 0..holes.len() {
+        let distance = shape.distance(from, shape.entry(holes[i]))
+        if distance < mine || distance == mine && holes[i] < crossing.ring { rank += 1 }
+        if holes[i] != crossing.ring { left.push(holes[i]) }
+    }
+    holes = left
+    out.push((30, rank))
+    let start = shape.rings[crossing.ring].start + crossing.corner
+    out.push((31, if start == shape.entry(crossing.ring) { 0 } else { 1 + crossing.corner }))
+    if number + 1 < folds.crossings.len() { out.push((29, folds.crossings[number + 1].stop - crossing.stop)) }
+}

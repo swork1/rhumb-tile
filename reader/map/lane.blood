@@ -20,12 +20,7 @@ pub struct Lane {
 
 pub fn Lane.spot(lane: Lane, place: Place) -> Option<Spot> {
     let key = place.key()
-    let low: u64 = 0
-    let high = lane.spots.len()
-    while low < high {
-        let middle = (low + high) / 2
-        if lane.spots[middle].place.key() < key { low = middle + 1 } else { high = middle }
-    }
+    let low = lane.spots.view_of().partition_point({ spot => spot.place.key() < key })
     if low < lane.spots.len() && lane.spots[low].place == place { .Some(lane.spots[low]) } else { .None }
 }
 

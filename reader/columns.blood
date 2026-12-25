@@ -4,7 +4,7 @@ namespace rhumb_tile
 const COLUMNS_MOST: u64 = 4096
 const RECENT: u64 = 15
 /// How many texts of its own column a row can point back to.
-const OWN: u64 = 230
+pub const OWN: u64 = 230
 
 /// The texts of the tile above that the layers of a tile may borrow. They are looked up when first needed.
 pub struct Lent {
@@ -30,10 +30,10 @@ priv fn Lent.fill(mut lent: Lent, mut s: Stream, tile: Tile, source: Source) fai
 }
 
 /// A text, known by where it is from and its number there: two texts may be the same to read.
-@derive(Copy, Eq)
-priv struct TextRef {
-    lent: bool,
-    at: u64,
+@derive(Copy, Eq, Hash)
+pub struct TextRef {
+    pub lent: bool,
+    pub at: u64,
 }
 
 priv struct ColumnReader {
@@ -186,7 +186,7 @@ priv fn ColumnReader.words(
 }
 
 /// Puts a text at the front of a row's recent list.
-priv fn to_front(mut recent: Vec<TextRef>, text: TextRef) {
+pub fn to_front(mut recent: Vec<TextRef>, text: TextRef) {
     let at: u64 = recent.find_index({ t => t == text }) ?? recent.len()
     if at == recent.len() && at < RECENT { recent.push(text) }
     at = std.num.min(at, RECENT - 1)

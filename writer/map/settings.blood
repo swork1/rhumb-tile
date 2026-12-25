@@ -80,12 +80,5 @@ pub fn Settings.name_tables(settings: Settings, tables: Vec<u8>) -> str {
     let all: Vec<u8> = [rhumb_tile.FORMAT]
     all.push_bytes(plain.describe([], .None, .None))
     all.push_bytes(tables)
-    let hash = std.hash.blake3(all)
-    let digits = std.bytes.of_str("0123456789abcdef")
-    let name: Vec<u8> = []
-    for i in 0..8 {
-        name.push(digits[(hash[i] >> 4).to_u64()])
-        name.push(digits[(hash[i] & 15).to_u64()])
-    }
-    (try std.bytes.to_str(name)).ok() ?? ""
+    std.enc.hex_str(std.hash.blake3(all)[..8])
 }

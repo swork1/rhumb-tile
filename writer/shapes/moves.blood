@@ -1,19 +1,10 @@
 /// The points of a part after its first: repeated from another part, or as moves (section 7 of the spec).
 namespace rhumb_tile_writer
 
-/// A walk along the round of a part that was sent before; see [[rhumb_tile.Shapes.round_point]].
-priv struct Repeat {
-    part: u64,
-    index: u64,
-    back: bool,
-    /// How many points came from it so far; 0 when nothing is repeated.
-    run: u64,
-}
-
 pub fn ShapeWriter.own_points(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, points: [rhumb_tile.Point]) fails { Unfit } {
     w.first_point(points[0])?
     let area: u64 = if w.kind == rhumb_tile.AREA { 1 } else { 0 }
-    let repeat = Repeat { part: 0, index: 0, back: false, run: 0 }
+    let repeat = rhumb_tile.Repeat { part: 0, index: 0, back: false, run: 0 }
     let last = rhumb_tile.Point { x: 0, y: 0 }
     let before = last
     for i in 1..points.len() {
@@ -33,14 +24,14 @@ pub fn ShapeWriter.own_points(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, poi
 }
 
 /// Says that `next` is the next point of a repeated run, if it is.
-priv fn ShapeWriter.repeated(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, mut repeat: Repeat, here: rhumb_tile.Point, next: rhumb_tile.Point) -> bool {
+priv fn ShapeWriter.repeated(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, mut repeat: rhumb_tile.Repeat, here: rhumb_tile.Point, next: rhumb_tile.Point) -> bool {
     if !w.head.repeats || w.kind < 2 { return false }
     let stopped: u64 = 0
     if repeat.run > 0 {
         let on = shapes.round_point(repeat.part, if repeat.back { repeat.index - 1 } else { repeat.index + 1 }) == next
         w.out.sym(34 + std.num.min(3, repeat.run - 1), if on { 1 } else { 0 })
         if on {
-            repeat.step(shapes)
+            let _ = repeat.step(shapes)
             return true
         }
         repeat.run = 0
@@ -52,17 +43,9 @@ priv fn ShapeWriter.repeated(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, mut 
         else { 0 }
     w.out.sym(38 + stopped, way)
     if way == 0 { return false }
-    repeat.part = sent.part
-    repeat.index = sent.index
-    repeat.back = way == 1
-    repeat.step(shapes)
+    repeat = rhumb_tile.Repeat { part: sent.part, index: sent.index, back: way == 1, run: 0 }
+    let _ = repeat.step(shapes)
     true
-}
-
-priv fn Repeat.step(mut repeat: Repeat, shapes: rhumb_tile.Shapes) {
-    if repeat.back { repeat.index -= 1 } else { repeat.index += 1 }
-    let ends = repeat.index == 0 || repeat.index == shapes.round_len(repeat.part) - 1
-    repeat.run = if ends { 0 } else { repeat.run + 1 }
 }
 
 /// Adds a move, told from the one before it (`last`), and for areas also from the one before that.

@@ -69,16 +69,7 @@ priv fn kept_tables(before: Vec<u8>) -> (Learned, Vec<u8>) fails { Unfit } {
 /// Every piece of the map, zoom by zoom.
 priv fn all_pieces(about: rhumb_tile.Description, tiles: Tiles) -> Vec<rhumb_tile.Piece> {
     let found: Vec<rhumb_tile.Piece> = []
-    let places = tiles.tops.clone()
-    let at: u64 = 0
-    while at < places.len() {
-        let place = places[at]
-        at += 1
-        found.append_copy(pieces_at(about, place))
-        if place.z == about.deepest { continue }
-        let some = tiles.below(place)
-        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
-    }
+    for place in tiles.places_from(tiles.tops, about.deepest) { found.append_copy(pieces_at(about, place)) }
     found
 }
 

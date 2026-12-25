@@ -83,7 +83,7 @@ priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece
     need(b.left() == 0, "lane too long")?
     let shapes = Stream.start(move shapes_head, file.tables.shapes, bytes[shapes_at.start..shapes_at.end], 0)?
     let facts = Stream.start(move facts_head, file.tables.properties, bytes[facts_at.start..facts_at.end], ROOM)?
-    let last = if piece.grows { file.about.band(piece.place.z).last } else { piece.place.z }
+    let last = last_zoom(file.about, piece)
     let used: u64 = 0
     lane.spots.push(Spot { place: piece.place, some: 0, tile: .None })
     let at: u64 = 0

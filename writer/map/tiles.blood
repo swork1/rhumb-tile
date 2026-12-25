@@ -62,6 +62,20 @@ pub fn Tiles.below(tiles: Tiles, place: rhumb_tile.Place) -> u64 {
     some
 }
 
+/// These places, and all places below them that have something at or under them, zoom by zoom down to `last`.
+pub fn Tiles.places_from(tiles: Tiles, starts: Vec<rhumb_tile.Place>, last: u64) -> Vec<rhumb_tile.Place> {
+    let places = starts.clone()
+    let at: u64 = 0
+    while at < places.len() {
+        let place = places[at]
+        at += 1
+        if place.z == last { continue }
+        let some = tiles.below(place)
+        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
+    }
+    places
+}
+
 priv fn check_layer(layer: rhumb_tile.Layer, words: rhumb_tile.Words, languages: u64) fails { Unfit } {
     let features = layer.shapes.features.len()
     fits(layer.extent >= 1 && layer.extent <= 65536, "the extent of a layer is not from 1 to 65,536")?

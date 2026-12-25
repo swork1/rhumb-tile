@@ -1,13 +1,6 @@
 /// Compares a tile from the reader with the right answers.
 namespace check_samples
 
-/// How many areas there are, and how many of them the triangles fill wrong.
-@derive(Copy)
-pub struct Filled {
-    pub areas: u64,
-    pub wrong: u64,
-}
-
 /// What is different first, or `.None` when nothing is. The order of layers and of properties does not matter.
 pub fn difference(words: rhumb_tile.Words, lanes: [rhumb_tile.Lane], place: rhumb_tile.Place, right: Vec<RightLayer>) -> Option<str> {
     let count: u64 = 0
@@ -34,6 +27,7 @@ priv fn layer_difference(words: rhumb_tile.Words, layer: rhumb_tile.Layer, right
         if feature.kind != want.kind { return .Some("feature $i has another type") }
         if layer.ids[i] != want.id { return .Some("feature $i has id ${layer.ids[i]}, not ${want.id}") }
         if !same_parts(layer.shapes, feature, want.parts) { return .Some("feature $i has another shape") }
+        if !is_filled(layer.shapes, feature, want.fill) { return .Some("feature $i is filled wrong") }
         if !same_properties(words, layer, i, want.properties) { return .Some("feature $i has other properties") }
     }
     .None
@@ -68,24 +62,8 @@ priv fn same_properties(words: rhumb_tile.Words, layer: rhumb_tile.Layer, row: u
     count == right.len()
 }
 
-/// Compares the size of the triangles of each area with what the answers say. Vector tiles do not say it: there
-/// they must be as large as the outlines less their holes.
-pub fn filled(words: rhumb_tile.Words, lanes: [rhumb_tile.Lane], place: rhumb_tile.Place, right: Vec<RightLayer>) -> Filled {
-    let count = Filled { areas: 0, wrong: 0 }
-    for lane in lanes {
-        let .Some(tile) = lane.tile(place) else { continue }
-        for layer in tile.layers {
-            let name = words.text(layer.name)
-            let .Some(at) = right.find_index({ r => r.name == name }) else { continue }
-            for i in 0..layer.shapes.features.len() {
-                if layer.shapes.features[i].kind == rhumb_tile.AREA { count.areas += 1 }
-                if !is_filled(layer.shapes, layer.shapes.features[i], right[at].features[i].fill) { count.wrong += 1 }
-            }
-        }
-    }
-    count
-}
-
+/// Whether the triangles of an area are as large as the answers say. Vector tiles do not say it: there they must be
+/// as large as the outlines less their holes.
 priv fn is_filled(shapes: rhumb_tile.Shapes, feature: rhumb_tile.Feature, right: Option<u64>) -> bool {
     let found: i64 = 0
     for t in shapes.triangles.view_of()[feature.triangles.start..feature.triangles.end] {

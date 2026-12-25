@@ -1,5 +1,5 @@
 /// Reads Rhumb Tile maps, from the bytes of the file to the tiles. The rules are in SPEC.md.
 Package {
-    name: "rhumb-tile"
+    name: "rhumb_tile"
     caps: []
 }

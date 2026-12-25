@@ -1,0 +1,108 @@
+namespace rhumb_tile_writer
+
+/// Symbols that differ per context, and every so often a number of any size.
+fn sample(seed: u64, count: u64, contexts: u64) -> Symbols fails { Unfit } {
+    let s = Symbols.new()
+    let x = seed
+    for _ in 0..count {
+        let context = next(mut x) % contexts
+        if next(mut x) % 50 == 0 { s.num(context, next(mut x) >> (11 + next(mut x) % 53))? }
+        s.sym(context, context % 7 * 9 + (next(mut x) % 16 * (next(mut x) % 16)) / 20)
+    }
+    s
+}
+
+fn next(mut x: u64) -> u64 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    x
+}
+
+/// Reads a packed stream back with the reader and compares every symbol and plain bit.
+fn same(packed: Packed, right: Symbols, slots: Vec<u32>, uses: Vec<u8>) -> bool fails { rhumb_tile.Bad } {
+    let head_bytes = rhumb_tile.Bytes.new(packed.head)
+    let head = rhumb_tile.StreamHead.read(mut head_bytes, slots, uses)?
+    if head_bytes.left() != 0 || head.length != packed.body.len() { return false }
+    let s = rhumb_tile.Stream.start(move head, slots, packed.body, 0)?
+    for i in 0..right.symbols.len() {
+        if s.sym(right.contexts[i].to_u64())? != right.symbols[i].to_u64() { return false }
+    }
+    let whole = if right.taken == 0 { right.plain.len() } else { right.plain.len() - 1 }
+    for i in 0..whole {
+        if s.plain(8)? != right.plain[i].to_u64() { return false }
+    }
+    if right.taken > 0 && s.plain(right.taken)? != right.plain[whole].to_u64() { return false }
+    s.done()?
+    true
+}
+
+test "streams come back as they went in, with the tables that were learned from them" {
+    let shapes = sample(11, 20000, 1180)?
+    let drawing = sample(12, 9000, 295)?
+    let other = sample(13, 300, 20)?
+    let counts = Counts.new()
+    counts.add(shapes, .Shapes)
+    counts.add(drawing, .Drawing)
+    counts.add(other, .Other)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    assert learned.shapes.odds.tables() > 1
+    assert same(learned.pack_stream(shapes, .Shapes), shapes, tables.shapes, tables.shape_uses)?
+    assert same(learned.pack_stream(drawing, .Drawing), drawing, tables.properties, tables.drawing_uses)?
+    assert same(learned.pack_stream(other, .Other), other, tables.properties, tables.other_uses)?
+}
+
+test "a stream can hold what the tables were not learned from" {
+    let counts = Counts.new()
+    counts.add(sample(1, 4000, 30)?, .Shapes)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    let all = Symbols.new()
+    for symbol in 0..256 { all.sym(symbol % 40, symbol) }
+    assert same(learned.pack_stream(all, .Shapes), all, tables.shapes, tables.shape_uses)?
+    let none = Symbols.new()
+    assert same(learned.pack_stream(none, .Other), none, tables.properties, tables.other_uses)?
+}
+
+test "numbers of every size come back" {
+    let right: Vec<u64> = [0, 127, 128, 159, 160, 255, 256, 1000000]
+    for shift in 8..53 {
+        right.push(1 << shift)
+        right.push((1 << shift) - 1)
+    }
+    right.push((1 << 53) - 1)
+    let s = Symbols.new()
+    for value in right { s.num(3, value)? }
+    for value in [0i64, -1, 1, -4503599627370496, 4503599627370495] { s.zig(3, value)? }
+    let counts = Counts.new()
+    counts.add(s, .Drawing)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    let packed = learned.pack_stream(s, .Drawing)
+    let head = rhumb_tile.StreamHead.read(mut rhumb_tile.Bytes.new(packed.head), tables.properties, tables.drawing_uses)?
+    let back = rhumb_tile.Stream.start(move head, tables.properties, packed.body, 0)?
+    for value in right { assert back.num(3)? == value }
+    for value in [0i64, -1, 1, -4503599627370496, 4503599627370495] { assert back.zig(3)? == value }
+    back.done()?
+    assert (try s.num(3, 1 << 53)).ok() is .None
+}
+
+test "a stream names another table only where that saves space" {
+    let counts = Counts.new()
+    let usual = Symbols.new()
+    for i in 0..4000 {
+        usual.sym(1, i % 4)
+        usual.sym(2, 100 + i % 4)
+    }
+    counts.add(usual, .Shapes)
+    let learned = Learned.of(counts)
+    let tables = rhumb_tile.Tables.read(learned.pack())?
+    assert learned.shapes.odds.tables() == 2
+    let swapped = Symbols.new()
+    for i in 0..50 { swapped.sym(1, 100 + i % 4) }
+    swapped.sym(2, 100)
+    let packed = learned.pack_stream(swapped, .Shapes)
+    assert packed.head[3] == 1 && packed.head.len() == 6
+    assert same(packed, swapped, tables.shapes, tables.shape_uses)?
+}

@@ -1,6 +1,6 @@
 # Rhumb Tile
 
-A vector map format, now at draft 0.12: the spec, sample files, and a reader that is checked against them. A writer comes later. Do not start on it until the maintainer says so. Language: [Blood](https://blood-lang.org/).
+A vector map format, now at draft 0.12: the spec, sample files, and a reader that is checked against them. The writer is being built, step by step. Language: [Blood](https://blood-lang.org/).
 
 ## Route
 
@@ -9,6 +9,7 @@ Read only what the task needs.
 - **The format:** [SPEC.md](SPEC.md). [README.md](README.md) explains it with pictures.
 - **Samples:** [samples/README.md](samples/README.md) says what each file tests.
 - **The reader:** the library in `reader/` follows the spec. `check/` is the program that compares every sample with its right answers.
+- **The writer:** the library in `writer/`. Its tests read back what it wrote with the reader. It cannot write a whole map yet.
 - **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.

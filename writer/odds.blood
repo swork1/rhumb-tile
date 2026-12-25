@@ -1,0 +1,76 @@
+/// Tables of odds, and what a symbol costs with them.
+namespace rhumb_tile_writer
+
+/// The symbol that stands for a rare byte.
+const RARE: u64 = 255
+/// What a symbol costs when it goes as a rare byte, on top of the odds of [[RARE]].
+const RARE_BITS: f64 = 8.0
+
+/// Tables of odds, 256 numbers each, one after another.
+pub struct Odds {
+    pub odds: Vec<u64>,
+    /// The sum of the odds of the symbols before.
+    starts: Vec<u64>,
+    /// What each symbol costs, in bits.
+    prices: Vec<f64>,
+}
+
+pub fn Odds.new(move odds: Vec<u64>) -> Odds {
+    let starts: Vec<u64> = Vec.with_capacity(odds.len())
+    let prices: Vec<f64> = Vec.with_capacity(odds.len())
+    let start: u64 = 0
+    for i in 0..odds.len() {
+        if i % 256 == 0 { start = 0 }
+        starts.push(start)
+        start += odds[i]
+        let rare = i / 256 * 256 + RARE
+        prices.push(if odds[i] > 0 && i != rare { bits_for(odds[i]) } else { bits_for(odds[rare]) + RARE_BITS })
+    }
+    Odds { odds, starts, prices }
+}
+
+pub fn Odds.tables(o: Odds) -> u64 { o.odds.len() / 256 }
+
+priv fn bits_for(odds: u64) -> f64 { rhumb_tile.SLOTS.to_f64().log2() - odds.to_f64().log2() }
+
+/// The odds for symbols that came this often: two steps per doubling, which makes tiles hardly larger and
+/// the tables much smaller. A symbol that is too rare gets none, and goes as a rare byte.
+pub fn odds_of(counts: [f64]) -> Vec<u64> {
+    let total: f64 = 0.0
+    for count in counts { total += count }
+    if total == 0.0 { total = 1.0 }
+    let odds: Vec<u64> = Vec.with_capacity(256)
+    let sum: u64 = 0
+    for symbol in 0..256 {
+        let share = counts[symbol] / total * rhumb_tile.SLOTS.to_f64()
+        let mine: u64 = 0
+        if symbol == RARE || share > 1.0 / 6.0 {
+            let steps = (std.num.max(1.0, share).log2() * 2.0).round()
+            mine = std.num.max(1, (steps / 2.0).exp2().round().to_u64())
+        }
+        odds.push(mine)
+        sum += mine
+    }
+    even_out(mut odds, sum)
+    odds
+}
+
+/// Changes the largest odds until all of them add up to the slots of a table.
+priv fn even_out(mut odds: Vec<u64>, sum: u64) {
+    let now = sum
+    while now != rhumb_tile.SLOTS {
+        let most: u64 = 0
+        for symbol in 1..256 {
+            if odds[symbol] > odds[most] { most = symbol }
+        }
+        if now < rhumb_tile.SLOTS {
+            odds[most] += rhumb_tile.SLOTS - now
+            now = rhumb_tile.SLOTS
+        } else {
+            // More than 2,048 over 256 symbols: the largest is at least 8, so this always takes something.
+            let less = std.num.min(odds[most] / 4, now - rhumb_tile.SLOTS)
+            odds[most] -= less
+            now -= less
+        }
+    }
+}

@@ -1,8 +1,8 @@
 /// The odds that a map's streams are packed with (section 2 of the spec).
 namespace rhumb_tile
 
-const SHAPE_CONTEXTS: u64 = 1180
-const PROPERTY_CONTEXTS: u64 = 295
+pub const SHAPE_CONTEXTS: u64 = 1180
+pub const PROPERTY_CONTEXTS: u64 = 295
 /// The odds of a table add up to this, so each table has this many slots.
 pub const SLOTS: u64 = 2048
 const TABLES_MOST: u64 = 1 << 20

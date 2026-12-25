@@ -1,0 +1,81 @@
+/// What goes into a stream, before it is packed (section 5 of the spec).
+namespace rhumb_tile_writer
+
+/// The map holds something that the format has no place for.
+@derive(Eq, Show)
+pub struct Unfit {
+    pub why: str,
+}
+
+pub fn fits(ok: bool, why: str) fails { Unfit } {
+    if !ok { fail Unfit { why: why.clone() } }
+}
+
+/// The symbols of a stream with their contexts, and its plain bits.
+pub struct Symbols {
+    pub contexts: Vec<u16>,
+    pub symbols: Vec<u8>,
+    pub plain: Vec<u8>,
+    /// How many bits of the last plain byte are taken; 0 when it is full.
+    taken: u64,
+}
+
+pub fn Symbols.new() -> Symbols { Symbols { contexts: [], symbols: [], plain: [], taken: 0 } }
+
+/// Adds a symbol, at most 255.
+pub fn Symbols.sym(mut s: Symbols, context: u64, symbol: u64) {
+    s.contexts.push(context.to_u16())
+    s.symbols.push(symbol.to_u8())
+}
+
+/// Adds the lowest `n` bits of `value`, at most 64.
+pub fn Symbols.bits(mut s: Symbols, value: u64, n: u64) {
+    let done: u64 = 0
+    while done < n {
+        if s.taken == 0 { s.plain.push(0) }
+        let now = std.num.min(8 - s.taken, n - done)
+        let part = value >> done & (1 << now) - 1
+        let last = s.plain.len() - 1
+        s.plain[last] |= (part << s.taken).to_u8()
+        s.taken = (s.taken + now) % 8
+        done += now
+    }
+}
+
+/// Adds a number. Small ones are a symbol; larger ones a symbol for their size and top bits, then plain bits.
+pub fn Symbols.num(mut s: Symbols, context: u64, value: u64) fails { Unfit } {
+    if value < 128 {
+        s.sym(context, value)
+    } else if value < 1 << 32 {
+        let e = rhumb_tile.bits(value) - 1
+        s.sym(context, 128 + (e - 7) * 4 + (value >> (e - 2) & 3))
+        s.bits(value, e - 2)
+    } else {
+        fits(value < 1 << 53, "a number is 2^53 or more")?
+        s.sym(context, 228)
+        s.bits(value, 53)
+    }
+}
+
+/// Adds a number that can be below 0.
+pub fn Symbols.zig(mut s: Symbols, context: u64, value: i64) fails { Unfit } { s.num(context, folded(value))? }
+
+/// 0, 1, 2, 3, 4, ... for 0, -1, 1, -2, 2, ...
+pub fn folded(value: i64) -> u64 {
+    if value < 0 { (- (value + 1)).to_u64() * 2 + 1 } else { value.to_u64() * 2 }
+}
+
+/// Adds a number below 2^53, in 7 bits a byte.
+pub fn push_varint(mut out: Vec<u8>, value: u64) {
+    let left = value
+    while left > 127 {
+        out.push((left & 127 | 128).to_u8())
+        left >>= 7
+    }
+    out.push(left.to_u8())
+}
+
+/// Adds the lowest `count` bytes of a number, lowest first.
+pub fn push_bytes_of(mut out: Vec<u8>, value: u64, count: u64) {
+    for i in 0..count { out.push((value >> (8 * i) & 255).to_u8()) }
+}

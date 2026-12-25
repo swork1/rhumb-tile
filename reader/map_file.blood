@@ -1,18 +1,7 @@
-/// The map file: its head, and the pages that say where every piece is (sections 2 and 3 of the spec).
+/// The map file, and the pages that say where every piece is (sections 2 and 3 of the spec).
 namespace rhumb_tile
 
-pub const FORMAT: u8 = 12
-const HEAD: u64 = 41
-const TEXT_MOST: u64 = 1 << 20
-const PAGE_MOST: u64 = 1 << 24
 pub const HALF_MOST: u64 = 1 << 26
-
-/// Bytes `start` to `end` of the file.
-@derive(Copy, Eq, Show)
-pub struct Range {
-    pub start: u64,
-    pub end: u64,
-}
 
 /// A place at a landing zoom on its own, or what a band adds to the tile above its top place.
 @derive(Copy, Eq, Show)
@@ -41,42 +30,21 @@ pub struct MapFile {
     pieces: std.BTreeMap<u64, Where>,
     /// The pages below those that were read, by place; `.None` once a page is read itself.
     pages: std.BTreeMap<u64, Option<Range>>,
-    /// Where the other pages, the drawing halves, the other halves and the language parts start.
-    pages_at: u64,
-    drawing_at: u64,
-    other_at: u64,
-    speech_at: u64,
+    head: FileHead,
 }
 
 pub fn MapFile.open(bytes: [u8]) -> MapFile fails { Bad } {
-    need(bytes.len() >= HEAD, "file ends early")?
-    need(bytes[..4].eq(b"RHMB"), "not a Rhumb file")?
-    need(bytes[4] == FORMAT, "not this format number")?
-    let text = little_endian(bytes, 5, 4)
-    let tables = little_endian(bytes, 9, 4)
-    let root = little_endian(bytes, 13, 4)
-    need(text <= TEXT_MOST && tables <= TEXT_MOST && root <= PAGE_MOST, "description, tables or root page too long")?
-    let pages_at = HEAD + text + tables + root
-    let drawing_at = pages_at + whole_length(bytes, 17)?
-    let other_at = drawing_at + whole_length(bytes, 25)?
-    let speech_at = other_at + whole_length(bytes, 33)?
-    need(pages_at <= bytes.len() && speech_at <= bytes.len(), "file ends early")?
-    let about = Description.read(bytes[HEAD..HEAD + text])?
-    need(about.languages.len() > 0 || speech_at == bytes.len(), "bytes after the other halves")?
+    let head = FileHead.read(bytes)?
+    need(head.other.end <= bytes.len(), "file ends early")?
+    let about = Description.read(bytes[head.description.start..head.description.end])?
+    need(about.languages.len() > 0 || head.other.end == bytes.len(), "bytes after the other halves")?
     let file = MapFile {
-        bytes, about, tables: Tables.read(bytes[HEAD + text..HEAD + text + tables])?,
-        tops: [], pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), pages_at, drawing_at, other_at, speech_at,
+        bytes, about, tables: Tables.read(bytes[head.tables.start..head.tables.end])?,
+        tops: [], pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head,
     }
     let first = file.about.min
-    file.read_page(Range { start: HEAD + text + tables, end: pages_at }, first, .None)?
+    file.read_page(head.root, first, .None)?
     file
-}
-
-/// A length that the head keeps as a 64-bit float.
-priv fn whole_length(bytes: [u8], at: u64) -> u64 fails { Bad } {
-    let v = std.f64.from_bits(little_endian(bytes, at, 8))
-    need(v >= 0.0 && v < 9007199254740992.0 && v == v.floor(), "bad length")?
-    v.to_u64()
 }
 
 /// The bytes of a part of the file.
@@ -100,22 +68,22 @@ pub fn MapFile.find(mut file: MapFile, piece: Piece) -> Option<Where> fails { Ba
 
 /// Reads one page: the root page, or the one for `top`.
 priv fn MapFile.read_page(mut file: MapFile, page: Range, zoom: u64, top: Option<Place>) fails { Bad } {
-    need(page.end - page.start <= PAGE_MOST, "page too long")?
+    need(page.len() <= PAGE_MOST, "page too long")?
     let last = file.about.deepest
     for split in file.about.splits { if split > zoom { last = std.num.min(last, split - 1) } }
     let walk = PageWalk {
         b: Bytes.new(file.bytes[page.start..page.end]),
-        at: [file.drawing_at, file.other_at, file.speech_at],
-        ends: [file.other_at, file.speech_at, file.bytes.len()],
+        at: [file.head.drawing.start, file.head.other.start, file.head.other.end],
+        ends: [file.head.drawing.end, file.head.other.end, file.bytes.len()],
         kinds: if file.about.languages.len() > 0 { 3 } else { 2 },
         last, tops: [], found: [], under: [],
     }
     walk.read(file.about, zoom, top)?
-    let start = file.pages_at + walk.b.varint()?
+    let start = file.head.pages.start + walk.b.varint()?
     let pages: Vec<Range> = []
     for _ in walk.under {
         let end = start + walk.b.varint()?
-        need(end <= file.drawing_at, "page outside the file")?
+        need(end <= file.head.pages.end, "page outside the file")?
         pages.push(Range { start, end })
         start = end
     }

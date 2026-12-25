@@ -13,13 +13,12 @@ pub fn write_map(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rh
     let streams: Vec<PieceStreams> = []
     for piece in all_pieces(about, sorted) {
         let made = PieceStreams.gather(about, words, sorted, piece)?
-        made.count(mut counts)
+        if settings.before is .None { made.count(mut counts) }
         streams.push(made)
     }
     let ids: Vec<u32> = []
     if streams.any({ s => s.piece.grows }) { ids = tile_ids(sorted, words) }
-    let learned = Learned.of(counts)
-    let tables = learned.pack()
+    let (learned, tables) = if settings.before is .Some(before) { kept_tables(before)? } else { new_tables(counts) }
     let packed: Vec<PackedPiece> = []
     let languages = settings.languages.len() > 0
     let sizes = Sizes { numbers: std.BTreeMap.new(), list: [], kinds: if languages { 3 } else { 2 } }
@@ -45,6 +44,26 @@ pub fn write_map(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rh
 /// Reads a description as a reader would, which finds all that is wrong with the settings.
 priv fn check_description(description: Vec<u8>) -> rhumb_tile.Description fails { Unfit } {
     try { rhumb_tile.Description.read(description)? } catch { rhumb_tile.Bad { why } => fail Unfit { why } }
+}
+
+priv fn new_tables(counts: Counts) -> (Learned, Vec<u8>) {
+    let learned = Learned.of(counts)
+    let tables = learned.pack()
+    (learned, tables)
+}
+
+/// The tables of the version before, and their bytes as they are in its file.
+priv fn kept_tables(before: Vec<u8>) -> (Learned, Vec<u8>) fails { Unfit } {
+    try {
+        let at = rhumb_tile.FileHead.read(before)?.tables
+        rhumb_tile.need(at.end <= before.len(), "file ends early")?
+        let tables: Vec<u8> = []
+        tables.push_bytes(before[at.start..at.end])
+        (Learned.from(rhumb_tile.Tables.read(tables)?)?, tables)
+    } catch {
+        rhumb_tile.Bad { why } => fail Unfit { why: "the version before: $why" }
+        Unfit { why } => fail Unfit { why }
+    }
 }
 
 /// Every piece of the map, zoom by zoom.

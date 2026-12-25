@@ -177,3 +177,53 @@ test "the limits are for all layers of a tile together" {
     one.head.points = 1
     assert (try check_sizes([more, one])).ok() is .None
 }
+
+/// The bytes of every piece of a map, in the order of its places.
+fn all_parts(bytes: [u8]) -> Vec<Vec<u8>> fails { rhumb_tile.Bad } {
+    let map = rhumb_tile.Map.open(bytes)?
+    let parts: Vec<Vec<u8>> = []
+    for place in map.places(.Landing)? {
+        let piece = rhumb_tile.Piece { place, grows: false }
+        let .Some(at) = map.file.find(piece)? else { continue }
+        let all: Vec<u8> = []
+        for range in [at.drawing, at.other, at.speech] { all.push_bytes(map.file.part(range)) }
+        parts.push(all)
+    }
+    parts
+}
+
+test "with the version before, only the pieces that changed are other bytes" {
+    let words = rhumb_tile.Words.new()
+    let settings = whole_with_languages(0, 3)
+    let old = write_map(settings, words, some_tiles(0, 3, mut words))?
+    let changed = some_tiles(0, 3, mut words)
+    let place = changed[5].place
+    changed[5] = one_tile(place, 9999, mut words)
+    // The start of the file is enough: the head, the description and the tables.
+    let start: Vec<u8> = []
+    start.push_bytes(old[..rhumb_tile.FileHead.read(old)?.tables.end])
+    settings.before = .Some(start)
+    let new = write_map(settings, words, changed.clone())?
+    assert map_comes_back(new, changed, words)?
+    let (before, after) = (all_parts(old)?, all_parts(new)?)
+    assert before.len() == after.len()
+    let others: u64 = 0
+    for i in 0..before.len() { if before[i] != after[i] { others += 1 } }
+    assert others == 1
+    // Nothing changed: the same file.
+    assert write_map(settings, words, some_tiles(0, 3, mut words))? == old
+}
+
+test "a version before without good tables is refused" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 0)
+    let old = write_map(settings, words, [])?
+    let short: Vec<u8> = []
+    short.push_bytes(old[..rhumb_tile.FileHead.read(old)?.tables.end - 1])
+    settings.before = .Some(short)
+    assert (try write_map(settings, words, [])).ok() is .None
+    // One table that gives all odds to symbol 0 cannot hold the others.
+    let slots: Vec<u32> = []
+    for i in 0..rhumb_tile.SLOTS { slots.push((rhumb_tile.SLOTS << 8 | i << 20).to_u32()) }
+    assert (try Odds.from(slots)).ok() is .None
+}

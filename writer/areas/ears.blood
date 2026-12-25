@@ -1,0 +1,159 @@
+/// Finds the corners to cut off (see `cutter.blood`).
+namespace rhumb_tile_writer
+
+/// Shapes with more points than this, counting a closing point for every ring, use the curve.
+const PLAIN_MOST: u64 = 80
+
+/// Puts points on a curve through ever smaller squares, to find the ones near a triangle quickly.
+@derive(Copy)
+pub struct Grid {
+    low: rhumb_tile.Point,
+    scale: f64,
+    pub used: bool,
+}
+
+pub fn Grid.of(points: Vec<rhumb_tile.Point>, rings: Vec<rhumb_tile.Run>) -> Grid {
+    let low = points[0]
+    let high = low
+    if points.len() + rings.len() <= PLAIN_MOST { return Grid { low, scale: 0.0, used: false } }
+    for p in points.view_of()[..rings[0].len()] {
+        low = rhumb_tile.Point { x: std.num.min(low.x, p.x), y: std.num.min(low.y, p.y) }
+        high = rhumb_tile.Point { x: std.num.max(high.x, p.x), y: std.num.max(high.y, p.y) }
+    }
+    let size = std.num.max(high.x - low.x, high.y - low.y)
+    if size == 0 { return Grid { low, scale: 0.0, used: false } }
+    Grid { low, scale: 32767.0 / size.to_f64(), used: true }
+}
+
+/// Where a point is on the curve. Points outside the outline can go below 0.
+pub fn Grid.place(g: Grid, p: rhumb_tile.Point) -> i64 {
+    let x = ((p.x - g.low.x).to_f64() * g.scale).trunc().to_i64()
+    let y = ((p.y - g.low.y).to_f64() * g.scale).trunc().to_i64()
+    let both = spread(x) | spread(y) << 1
+    if both >= 1 << 31 { both.to_i64() - (1 << 32) } else { both.to_i64() }
+}
+
+/// The lowest 16 bits, with a 0 after each.
+priv fn spread(v: i64) -> u64 {
+    let x = (v & 0xffff).to_u64()
+    x = (x | x << 8) & 0x00ff00ff
+    x = (x | x << 4) & 0x0f0f0f0f
+    x = (x | x << 2) & 0x33333333
+    (x | x << 1) & 0x55555555
+}
+
+/// Cuts off corners until nothing is left, or until the rest is cut in halves.
+pub fn Cutter.cut_ears(mut c: Cutter, start: u64, grid: Grid) {
+    if grid.used { c.link_curve(start, grid) }
+    let ear = start
+    let stop = ear
+    let cured = false
+    // In a ring that bends one way only, no corner can be in the way of another.
+    let convex = grid.used && c.is_convex(ear)
+    while c.nodes[ear].prev != c.nodes[ear].next {
+        let prev = c.nodes[ear].prev
+        let next = c.nodes[ear].next
+        if c.bend(prev, ear, next) < 0 && (convex || c.is_free(ear, grid)) {
+            c.take_off(ear, true)
+            ear = next
+            stop = next
+            continue
+        }
+        convex = false
+        ear = next
+        if ear != stop { continue }
+        // All the way around without a corner to cut off: tidy up and try again.
+        c.dropped = false
+        ear = c.drop_flat(ear, ear)
+        if !c.dropped {
+            if cured {
+                c.cut_in_half(ear)
+                return
+            }
+            ear = c.cure(ear)
+            cured = true
+        }
+        stop = ear
+    }
+}
+
+priv fn Cutter.is_convex(c: Cutter, start: u64) -> bool {
+    let p = start
+    while true {
+        if c.bend(c.nodes[p].prev, p, c.nodes[p].next) >= 0 { return false }
+        p = c.nodes[p].next
+        if p == start { break }
+    }
+    true
+}
+
+/// Whether no other corner lies in the triangle of this one.
+priv fn Cutter.is_free(c: Cutter, ear: u64, grid: Grid) -> bool {
+    let node = c.nodes[ear]
+    let t = Corners { a: c.nodes[node.prev].at, b: node.at, c: c.nodes[node.next].at }
+    let low = rhumb_tile.Point { x: std.num.min(t.a.x, std.num.min(t.b.x, t.c.x)), y: std.num.min(t.a.y, std.num.min(t.b.y, t.c.y)) }
+    let high = rhumb_tile.Point { x: std.num.max(t.a.x, std.num.max(t.b.x, t.c.x)), y: std.num.max(t.a.y, std.num.max(t.b.y, t.c.y)) }
+    if !grid.used {
+        let p = c.nodes[node.next].next
+        while p != node.prev {
+            if c.is_in_way(p, t, low, high) { return false }
+            p = c.nodes[p].next
+        }
+        return true
+    }
+    let least = grid.place(low)
+    let most = grid.place(high)
+    let p = node.curve_prev
+    while p != NONE && c.nodes[p].curve >= least {
+        if p != node.next && c.is_in_way(p, t, low, high) { return false }
+        p = c.nodes[p].curve_prev
+    }
+    p = node.curve_next
+    while p != NONE && c.nodes[p].curve <= most {
+        if p != node.next && c.is_in_way(p, t, low, high) { return false }
+        p = c.nodes[p].curve_next
+    }
+    true
+}
+
+priv struct Corners {
+    a: rhumb_tile.Point,
+    b: rhumb_tile.Point,
+    c: rhumb_tile.Point,
+}
+
+priv fn Cutter.is_in_way(c: Cutter, n: u64, t: Corners, low: rhumb_tile.Point, high: rhumb_tile.Point) -> bool {
+    let p = c.nodes[n].at
+    if p.x < low.x || p.x > high.x || p.y < low.y || p.y > high.y || p == t.a { return false }
+    is_inside(t, p) && c.bend(c.nodes[n].prev, n, c.nodes[n].next) >= 0
+}
+
+priv fn is_inside(t: Corners, p: rhumb_tile.Point) -> bool {
+    (t.c.x - p.x) * (t.a.y - p.y) >= (t.a.x - p.x) * (t.c.y - p.y) &&
+        (t.a.x - p.x) * (t.b.y - p.y) >= (t.b.x - p.x) * (t.a.y - p.y) &&
+        (t.b.x - p.x) * (t.c.y - p.y) >= (t.c.x - p.x) * (t.b.y - p.y)
+}
+
+/// Links all nodes of a ring in the order of the curve.
+priv fn Cutter.link_curve(mut c: Cutter, start: u64, grid: Grid) {
+    let order: Vec<(i64, u64)> = []
+    let p = start
+    while true {
+        c.nodes[p].curve = grid.place(c.nodes[p].at)
+        order.push((c.nodes[p].curve, p))
+        p = c.nodes[p].next
+        if p == start { break }
+    }
+    // Large rings count places below 0 as the highest ones, as Earcut does.
+    if order.len() > 32 {
+        for each in mut order { if each.0 < 0 { each.0 += 1 << 32 } }
+    }
+    let sorted: Vec<(i64, u64, u64)> = Vec.with_capacity(order.len())
+    for i in 0..order.len() { sorted.push((order[i].0, i, order[i].1)) }
+    sorted.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+    for i in 0..sorted.len() {
+        let n = sorted[i].2
+        c.nodes[n].curve_prev = if i > 0 { sorted[i - 1].2 } else { NONE }
+        c.nodes[n].curve_next = if i + 1 < sorted.len() { sorted[i + 1].2 } else { NONE }
+    }
+}

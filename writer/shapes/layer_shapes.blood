@@ -101,12 +101,7 @@ priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles
         w.length_class = std.num.min(3, rhumb_tile.bits(length) / 2)
     }
     for i in feature.parts.start..feature.parts.end { w.part(shapes, i)? }
-    // Areas are not cut into triangles yet, so every shape says that it has none.
-    if w.kind == rhumb_tile.AREA {
-        for i in feature.parts.start..feature.parts.end {
-            if roles[i] == .Outline { w.out.sym(28, 1) }
-        }
-    }
+    if w.kind == rhumb_tile.AREA { w.fold_area(shapes, roles, feature.parts)? }
 }
 
 priv fn ShapeWriter.roles(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) {

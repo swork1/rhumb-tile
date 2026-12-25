@@ -1,0 +1,201 @@
+/// Links the holes of a shape to its outline, so that one ring is left to cut (see `cutter.blood`).
+namespace rhumb_tile_writer
+
+/// How many sides a block has.
+const BLOCK: u64 = 16
+
+/// A box around some sides that follow each other, to skip them all at once.
+@derive(Copy)
+pub struct Block {
+    /// The first node, and the one just past the last.
+    head: u64,
+    stop: u64,
+    low: rhumb_tile.Point,
+    high: rhumb_tile.Point,
+}
+
+pub fn Cutter.link_holes(mut c: Cutter, points: Vec<rhumb_tile.Point>, rings: Vec<rhumb_tile.Run>, outline: u64) -> u64 {
+    let holes: Vec<u64> = []
+    for ring in rings.view_of()[1..] {
+        let first = c.ring(points, ring, false)
+        if c.nodes[first].next == first { c.nodes[first].single = true }
+        holes.push(c.leftmost_node(first))
+    }
+    let order: Vec<u64> = []
+    for i in 0..holes.len() { order.push(i) }
+    order.sort_by { a, b => c.compare_holes(holes[a], holes[b]).then(a.cmp(b)) }
+    c.add_blocks(outline, outline)
+    c.linking = true
+    let ring = outline
+    for i in order { ring = c.link_hole(holes[i], ring) }
+    c.linking = false
+    c.drop_flat(ring, ring)
+}
+
+priv fn Cutter.leftmost_node(c: Cutter, start: u64) -> u64 {
+    let best = start
+    let p = start
+    while true {
+        let (a, b) = (c.nodes[p].at, c.nodes[best].at)
+        if a.x < b.x || a.x == b.x && a.y < b.y { best = p }
+        p = c.nodes[p].next
+        if p == start { break }
+    }
+    best
+}
+
+/// From left to right. Holes that begin in the same spot go by how steep their first side is.
+priv fn Cutter.compare_holes(c: Cutter, a: u64, b: u64) -> std.Ordering {
+    let (p, q) = (c.nodes[a].at, c.nodes[b].at)
+    if p.x != q.x { return p.x.cmp(q.x) }
+    if p.y != q.y { return p.y.cmp(q.y) }
+    let (pn, qn) = (c.nodes[c.nodes[a].next].at, c.nodes[c.nodes[b].next].at)
+    let steeper = (pn.y - p.y).to_f64() / (pn.x - p.x).to_f64() - (qn.y - q.y).to_f64() / (qn.x - q.x).to_f64()
+    if steeper < 0.0 { .Less } else if steeper > 0.0 { .Greater } else { .Equal }
+}
+
+priv fn Cutter.link_hole(mut c: Cutter, hole: u64, outline: u64) -> u64 {
+    let .Some(bridge) = c.find_bridge(hole, outline) else {
+        c.lost.push(c.nodes[hole].corner)
+        return outline
+    }
+    let back = c.split(bridge, hole)
+    let twin = c.nodes[back].next
+    c.add_blocks(bridge, c.nodes[twin].next)
+    // Not the twin: without it, a later hole could be linked to the bridge from outside.
+    c.drop_flat(c.nodes[back].prev, back)
+    let (before, at, there) = (c.nodes[c.nodes[bridge].prev].at, c.nodes[bridge].at, c.nodes[hole].at)
+    let straight = bend_of(before, at, there) == 0
+    if straight && (before.x - at.x) * (there.x - at.x) + (before.y - at.y) * (there.y - at.y) < 0 { return bridge }
+    c.drop_flat(bridge, c.nodes[bridge].next)
+}
+
+/// Puts the sides from `head` until `stop` in blocks; all of the ring if those are the same.
+priv fn Cutter.add_blocks(mut c: Cutter, head: u64, stop: u64) {
+    let p = head
+    while true {
+        let block = Block { head: p, stop: p, low: c.nodes[p].at, high: c.nodes[p].at }
+        let count: u64 = 0
+        while count == 0 || count < BLOCK && p != stop {
+            c.nodes[p].curve = c.blocks.len().to_i64()
+            p = c.nodes[p].next
+            block.include(c.nodes[p].at)
+            count += 1
+        }
+        block.stop = p
+        c.blocks.push(block)
+        if p == stop { break }
+    }
+}
+
+priv fn Block.include(mut b: Block, p: rhumb_tile.Point) {
+    b.low = rhumb_tile.Point { x: std.num.min(b.low.x, p.x), y: std.num.min(b.low.y, p.y) }
+    b.high = rhumb_tile.Point { x: std.num.max(b.high.x, p.x), y: std.num.max(b.high.y, p.y) }
+}
+
+/// The side from `head` now ends at `tail`, so its block must reach there.
+pub fn Cutter.widen_block(mut c: Cutter, head: u64, tail: u64) {
+    let block = c.nodes[head].curve.to_u64()
+    let at = c.nodes[tail].at
+    if block < c.blocks.len() { c.blocks[block].include(at) }
+}
+
+/// Moves the ends of a block past nodes that were taken out.
+priv fn Cutter.freshen(mut c: Cutter, b: u64) -> Block {
+    while !c.is_live(c.blocks[b].stop) { c.blocks[b].stop = c.nodes[c.blocks[b].stop].next }
+    while !c.is_live(c.blocks[b].head) { c.blocks[b].head = c.nodes[c.blocks[b].head].next }
+    c.blocks[b]
+}
+
+priv fn Cutter.is_live(c: Cutter, n: u64) -> bool { c.nodes[c.nodes[n].prev].next == n }
+
+/// Where a line from the leftmost corner of a hole, going left, comes to the outline first.
+priv struct Hit {
+    node: u64,
+    x: f64,
+    /// The hole touches the outline here, so there is nothing more to look for.
+    exact: bool,
+}
+
+/// The corner of the outline to link a hole to, which must be in sight of the hole (by David Eberly).
+priv fn Cutter.find_bridge(mut c: Cutter, hole: u64, outline: u64) -> Option<u64> {
+    let h = c.nodes[hole].at
+    if h == c.nodes[outline].at { return .Some(outline) }
+    let .Some(hit) = c.look_left(h) else { return .None }
+    if hit.exact { return .Some(hit.node) }
+    // Corners inside the triangle of the hole, the hit and the end of that side are in the way. The one that is
+    // least steep from the hole is in sight.
+    let first = c.nodes[hit.node].at
+    let best = hit.node
+    let least = std.f64.INFINITY
+    let low = std.num.min(h.y, first.y)
+    let high = std.num.max(h.y, first.y)
+    for b in 0..c.blocks.len() {
+        let box = c.blocks[b]
+        if box.high.x < first.x || box.low.x > h.x || box.high.y < low || box.low.y > high { continue }
+        let block = c.freshen(b)
+        let p = block.head
+        while true {
+            let node = c.nodes[p]
+            if h.x > node.at.x && node.at.x >= first.x && is_in_sight(h, hit.x, first, node.at) {
+                let steep = (h.y - node.at.y).abs().to_f64() / (h.x - node.at.x).to_f64()
+                let next = c.nodes[node.next].at
+                let along = node.at.y == h.y && next.y == h.y && next.x > h.x
+                if (c.looks_inside(p, hole) || along) && (steep < least || steep == least && c.is_nearer(p, best)) {
+                    best = p
+                    least = steep
+                }
+            }
+            p = node.next
+            if p == block.stop { break }
+        }
+    }
+    .Some(best)
+}
+
+priv fn Cutter.look_left(mut c: Cutter, h: rhumb_tile.Point) -> Option<Hit> {
+    let hit: Option<Hit> = .None
+    let reach = - std.f64.INFINITY
+    let hx = h.x.to_f64()
+    for b in 0..c.blocks.len() {
+        let box = c.blocks[b]
+        if h.y < box.low.y || h.y > box.high.y || box.low.x > h.x || box.high.x.to_f64() <= reach { continue }
+        let block = c.freshen(b)
+        let p = block.head
+        while true {
+            let next = c.nodes[p].next
+            let (from, to) = (c.nodes[p].at, c.nodes[next].at)
+            if h == to { return .Some(Hit { node: next, x: hx, exact: true }) }
+            if h.y <= from.y && h.y >= to.y && to.y != from.y {
+                let x = from.x.to_f64() + ((h.y - from.y) * (to.x - from.x)).to_f64() / (to.y - from.y).to_f64()
+                if x <= hx && x > reach {
+                    reach = x
+                    let node = if from.x < to.x { p } else { next }
+                    if x == hx { return .Some(Hit { node, x, exact: true }) }
+                    hit = .Some(Hit { node, x, exact: false })
+                }
+            }
+            p = next
+            if p == block.stop { break }
+        }
+    }
+    hit
+}
+
+/// Whether `p` is in the triangle of the hole's corner `h`, the hit at `x` on the same height, and `first`.
+priv fn is_in_sight(h: rhumb_tile.Point, x: f64, first: rhumb_tile.Point, p: rhumb_tile.Point) -> bool {
+    let up = h.y < first.y
+    let ax = (if up { h.x.to_f64() } else { x }) - p.x.to_f64()
+    let cx = (if up { x } else { h.x.to_f64() }) - p.x.to_f64()
+    let bx = (first.x - p.x).to_f64()
+    let y = (h.y - p.y).to_f64()
+    let by = (first.y - p.y).to_f64()
+    cx * y >= ax * y && ax * by >= bx * y && bx * y >= cx * by
+}
+
+/// Of two corners that are as steep from a hole: whether `p` is nearer, or as near but further in.
+priv fn Cutter.is_nearer(c: Cutter, p: u64, best: u64) -> bool {
+    let (a, b) = (c.nodes[p], c.nodes[best])
+    if a.at.x != b.at.x { return a.at.x > b.at.x }
+    c.bend(b.prev, best, a.prev) < 0 && c.bend(a.next, best, b.next) < 0
+}

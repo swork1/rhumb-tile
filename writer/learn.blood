@@ -1,0 +1,186 @@
+/// Works out the tables of a map (section 2 of the spec) from what is in it.
+namespace rhumb_tile_writer
+
+const TABLES_MOST: u64 = 64
+const ROUNDS: u64 = 10
+
+/// The tables of a map, for the writer.
+pub struct Learned {
+    shapes: Group,
+    /// The contexts of the drawing properties, then those of the other ones.
+    properties: Group,
+}
+
+/// Tables, and the one that each context uses.
+struct Group {
+    odds: Odds,
+    uses: Vec<u8>,
+}
+
+@derive(Copy)
+struct Seen {
+    symbol: u64,
+    count: f64,
+}
+
+/// A context that came up. Its symbols are `seen[start..end]`.
+@derive(Copy)
+struct Row {
+    context: u64,
+    start: u64,
+    end: u64,
+    total: u64,
+}
+
+struct Rows {
+    rows: Vec<Row>,
+    seen: Vec<Seen>,
+    contexts: u64,
+}
+
+pub fn Learned.of(counts: Counts) -> Learned {
+    Learned { shapes: best_group(rows_of(counts.shapes)), properties: best_group(rows_of(counts.properties)) }
+}
+
+pub fn Learned.group(learned: Learned, kind: Kind) -> view Group {
+    if kind == .Shapes { learned.shapes } else { learned.properties }
+}
+
+/// The tables as they are in the file.
+pub fn Learned.pack(learned: Learned) -> Vec<u8> {
+    let plain: Vec<u8> = []
+    learned.shapes.push_to(mut plain)
+    learned.properties.push_to(mut plain)
+    let out: Vec<u8> = []
+    push_varint(mut out, plain.len())
+    out.push_bytes(std.compress.deflate.deflate_level(plain, 9))
+    out
+}
+
+priv fn Group.push_to(group: Group, mut out: Vec<u8>) {
+    out.push(group.odds.tables().to_u8())
+    for odds in group.odds.odds { push_varint(mut out, odds) }
+    out.push_bytes(group.uses)
+}
+
+priv fn rows_of(counts: Vec<u64>) -> Rows {
+    let found = Rows { rows: [], seen: [], contexts: counts.len() / 256 }
+    for context in 0..found.contexts {
+        let start = found.seen.len()
+        let total: u64 = 0
+        for symbol in 0..256 {
+            let count = counts[context * 256 + symbol]
+            if count > 0 { found.seen.push(Seen { symbol, count: count.to_f64() }) }
+            total += count
+        }
+        if total > 0 { found.rows.push(Row { context, start, end: found.seen.len(), total }) }
+    }
+    found
+}
+
+/// Tries 1, 2, 4, ... tables and keeps what makes the map smallest, the tables themselves included.
+priv fn best_group(move rows: Rows) -> Group {
+    if rows.rows.len() == 0 {
+        let none: Vec<f64> = Vec.filled(256, 0.0)
+        return Group { odds: Odds.new(odds_of(none)), uses: Vec.filled(rows.contexts, 0) }
+    }
+    let (best, smallest) = group(rows, 1)
+    let want: u64 = 2
+    while want <= TABLES_MOST && want < rows.rows.len() * 2 {
+        let (next, size) = group(rows, want)
+        if size < smallest {
+            best = next
+            smallest = size
+        }
+        want *= 2
+    }
+    best
+}
+
+/// Puts contexts that behave alike together, in at most `want` tables, and says how many bytes that makes.
+priv fn group(rows: Rows, want: u64) -> (Group, f64) {
+    let sums = first_sums(rows, want)
+    let table_of: Vec<u64> = Vec.filled(rows.rows.len(), 0)
+    for _ in 0..ROUNDS {
+        choose(rows, guesses(sums), mut table_of)
+        sums = Vec.filled(sums.len(), 0.0)
+        for i in 0..rows.rows.len() { rows.add_to(mut sums, i, table_of[i]) }
+    }
+    let odds: Vec<u64> = []
+    for table in 0..sums.len() / 256 { odds.append_copy(odds_of(sums[table * 256..table * 256 + 256])) }
+    let bits = choose(rows, Odds.new(odds.clone()).prices, mut table_of)
+    let kept = most_used_first(odds, table_of, rows)
+    let plain: Vec<u8> = []
+    kept.push_to(mut plain)
+    let size = bits / 8.0 + std.compress.deflate.deflate_level(plain, 9).len().to_f64()
+    (kept, size)
+}
+
+/// Starts from the contexts that come up most.
+priv fn first_sums(rows: Rows, want: u64) -> Vec<f64> {
+    let order: Vec<u64> = []
+    for i in 0..rows.rows.len() { order.push(i) }
+    order.sort_by { a, b => rows.rows[b].total.cmp(rows.rows[a].total).then(a.cmp(b)) }
+    let tables = std.num.min(want, order.len())
+    let sums: Vec<f64> = Vec.filled(tables * 256, 0.0)
+    for table in 0..tables { rows.add_to(mut sums, order[table], table) }
+    sums
+}
+
+/// Adds the symbols of row `i` to a table.
+priv fn Rows.add_to(rows: Rows, mut sums: Vec<f64>, i: u64, table: u64) {
+    for at in rows.rows[i].start..rows.rows[i].end { sums[table * 256 + rows.seen[at].symbol] += rows.seen[at].count }
+}
+
+/// What each symbol would cost in bits. One that has not come up costs much, but not endlessly much.
+priv fn guesses(sums: Vec<f64>) -> Vec<f64> {
+    let prices: Vec<f64> = Vec.with_capacity(sums.len())
+    for table in 0..sums.len() / 256 {
+        let total: f64 = 0.0
+        for symbol in 0..256 { total += sums[table * 256 + symbol] }
+        let little = std.num.max(total / 5000.0, 0.000000001)
+        for symbol in 0..256 {
+            prices.push(- ((sums[table * 256 + symbol] + little / 10.0) / (total + little * 25.6)).log2())
+        }
+    }
+    prices
+}
+
+/// Gives every row its cheapest table, and says how many bits they take together.
+priv fn choose(rows: Rows, prices: Vec<f64>, mut table_of: Vec<u64>) -> f64 {
+    let all: f64 = 0.0
+    for i in 0..rows.rows.len() {
+        let row = rows.rows[i]
+        let least: f64 = 0.0
+        for table in 0..prices.len() / 256 {
+            let bits: f64 = 0.0
+            for at in row.start..row.end { bits += rows.seen[at].count * prices[table * 256 + rows.seen[at].symbol] }
+            if table == 0 || bits < least {
+                least = bits
+                table_of[i] = table
+            }
+        }
+        all += least
+    }
+    all
+}
+
+/// Leaves out the tables that nothing uses, and puts the most used ones first.
+priv fn most_used_first(odds: Vec<u64>, table_of: Vec<u64>, rows: Rows) -> Group {
+    let users: Vec<u64> = Vec.filled(odds.len() / 256, 0)
+    for table in table_of { users[table] += 1 }
+    let order: Vec<u64> = []
+    for table in 0..users.len() {
+        if users[table] > 0 { order.push(table) }
+    }
+    order.sort_by { a, b => users[b].cmp(users[a]).then(a.cmp(b)) }
+    let place: Vec<u8> = Vec.filled(users.len(), 0)
+    let kept: Vec<u64> = []
+    for i in 0..order.len() {
+        place[order[i]] = i.to_u8()
+        for symbol in 0..256 { kept.push(odds[order[i] * 256 + symbol]) }
+    }
+    let uses: Vec<u8> = Vec.filled(rows.contexts, 0)
+    for i in 0..rows.rows.len() { uses[rows.rows[i].context] = place[table_of[i]] }
+    Group { odds: Odds.new(kept), uses }
+}

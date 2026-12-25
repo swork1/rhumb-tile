@@ -1,0 +1,101 @@
+/// Packs a stream with rANS (section 5 of the spec).
+namespace rhumb_tile_writer
+
+/// What naming another table for a context costs.
+const CHANGE_BITS: f64 = 16.0
+
+pub struct Packed {
+    pub head: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+/// A context of this stream that uses another table than usual.
+@derive(Copy)
+struct Change {
+    context: u64,
+    table: u64,
+}
+
+pub fn Learned.pack_stream(learned: Learned, s: Symbols, kind: Kind) -> Packed {
+    let group = learned.group(kind)
+    let first = if kind == .Other { rhumb_tile.PROPERTY_CONTEXTS } else { 0 }
+    let contexts = if kind == .Shapes { rhumb_tile.SHAPE_CONTEXTS } else { rhumb_tile.PROPERTY_CONTEXTS }
+    let uses: Vec<u8> = []
+    uses.push_bytes(group.uses[first..first + contexts])
+    let changes = changes_for(s, group.odds, uses)
+    for change in changes { uses[change.context] = change.table.to_u8() }
+    let coded = code(s, group.odds, uses)
+    let body: Vec<u8> = Vec.with_capacity(4 + 2 * coded.words.len() + coded.rare.len() + s.plain.len())
+    push_bytes_of(mut body, coded.state, 4)
+    // The reader goes the other way, so the last word comes first. The same for the rare bytes.
+    for i in 0..coded.words.len() { push_bytes_of(mut body, coded.words[coded.words.len() - 1 - i].to_u64(), 2) }
+    for i in 0..coded.rare.len() { body.push(coded.rare[coded.rare.len() - 1 - i]) }
+    body.push_bytes(s.plain)
+    let head: Vec<u8> = []
+    push_varint(mut head, coded.words.len())
+    push_varint(mut head, coded.rare.len())
+    push_varint(mut head, body.len())
+    push_varint(mut head, changes.len())
+    let last: u64 = 0
+    for change in changes {
+        push_varint(mut head, change.context - last)
+        head.push(change.table.to_u8())
+        last = change.context
+    }
+    Packed { head, body }
+}
+
+/// The contexts where another table saves more than naming it costs, going up.
+priv fn changes_for(s: Symbols, odds: Odds, uses: Vec<u8>) -> Vec<Change> {
+    let all: Vec<u32> = Vec.with_capacity(s.symbols.len())
+    for i in 0..s.symbols.len() { all.push(s.contexts[i].to_u32() << 8 | s.symbols[i].to_u32()) }
+    all.sort()
+    let changes: Vec<Change> = []
+    let tables = odds.tables()
+    let start: u64 = 0
+    while start < all.len() {
+        let context = (all[start] >> 8).to_u64()
+        let bits: Vec<f64> = Vec.filled(tables, 0.0)
+        let at = start
+        while at < all.len() && (all[at] >> 8).to_u64() == context {
+            let symbol = (all[at] & 255).to_u64()
+            for table in 0..tables { bits[table] += odds.prices[table * 256 + symbol] }
+            at += 1
+        }
+        let best: u64 = 0
+        for table in 1..tables {
+            if bits[table] < bits[best] { best = table }
+        }
+        if bits[best] + CHANGE_BITS < bits[uses[context].to_u64()] { changes.push(Change { context, table: best }) }
+        start = at
+    }
+    changes
+}
+
+/// Words and rare bytes, the last ones first.
+struct Coded {
+    state: u64,
+    words: Vec<u16>,
+    rare: Vec<u8>,
+}
+
+/// From the last symbol to the first, so that a reader can go from the first to the last.
+priv fn code(s: Symbols, odds: Odds, uses: Vec<u8>) -> Coded {
+    let coded = Coded { state: 1 << 15, words: [], rare: [] }
+    for back in 1..s.symbols.len() + 1 {
+        let i = s.symbols.len() - back
+        let table = uses[s.contexts[i].to_u64()].to_u64() * 256
+        let at = table + s.symbols[i].to_u64()
+        if odds.odds[at] == 0 || s.symbols[i].to_u64() == RARE {
+            coded.rare.push(s.symbols[i])
+            at = table + RARE
+        }
+        let mine = odds.odds[at]
+        if coded.state >= mine << 20 {
+            coded.words.push((coded.state & 65535).to_u16())
+            coded.state >>= 16
+        }
+        coded.state = coded.state / mine * rhumb_tile.SLOTS + coded.state % mine + odds.starts[at]
+    }
+    coded
+}

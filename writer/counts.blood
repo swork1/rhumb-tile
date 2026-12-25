@@ -1,0 +1,27 @@
+/// How often each symbol comes in each context, over a whole map.
+namespace rhumb_tile_writer
+
+/// What a stream holds. It decides which contexts there are, and which tables.
+@derive(Copy, Eq, Show)
+pub enum Kind { Shapes, Drawing, Other }
+
+/// 256 numbers for each context. Drawing and other properties share their tables, so they are together.
+pub struct Counts {
+    shapes: Vec<u64>,
+    properties: Vec<u64>,
+}
+
+pub fn Counts.new() -> Counts {
+    Counts {
+        shapes: Vec.filled(rhumb_tile.SHAPE_CONTEXTS * 256, 0),
+        properties: Vec.filled(rhumb_tile.PROPERTY_CONTEXTS * 2 * 256, 0),
+    }
+}
+
+pub fn Counts.add(mut c: Counts, s: Symbols, kind: Kind) {
+    let first = if kind == .Other { rhumb_tile.PROPERTY_CONTEXTS } else { 0 }
+    for i in 0..s.symbols.len() {
+        let at = (first + s.contexts[i].to_u64()) * 256 + s.symbols[i].to_u64()
+        if kind == .Shapes { c.shapes[at] += 1 } else { c.properties[at] += 1 }
+    }
+}

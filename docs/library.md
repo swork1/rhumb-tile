@@ -4,24 +4,16 @@ Both are libraries. They work on bytes in memory: your program reads and saves t
 
 ## Add them
 
-Blood cannot fetch these two from GitHub yet, because their names have a dash. For now, copy the folders `reader/` and `writer/` into your project, and list them in its `workspace.blood`:
-
-```blood
-Workspace {
-    members: ["app", "reader", "writer"]
-}
-```
-
-Then name them in the `package.blood` of your program:
+In the `package.blood` of your program, with the commit you want to stay on in place of `COMMIT`:
 
 ```blood
 deps: [
-    Dep { name: "rhumb-tile", caps: [] }
-    Dep { name: "rhumb-tile-writer", caps: [] }
+    Dep { name: "rhumb_tile", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "reader" }, caps: [] }
+    Dep { name: "rhumb_tile_writer", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "writer" }, caps: [] }
 ]
 ```
 
-`caps: []` means that they cannot touch your files, the network, or anything else.
+Then run `blood pkg lock`. `caps: []` means that they cannot touch your files, the network, or anything else.
 
 ## Read a map
 

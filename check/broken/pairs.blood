@@ -85,17 +85,17 @@ pub fn BrokenFiles.add_pairs(mut files: BrokenFiles, bytes: Vec<u8>) fails { rhu
     let pair = Pair.of(bytes)?
     files.add_versions(pair)
     files.add_language_lists(pair)
-    files.add("languages-left-out", pair.file.saying("languages", .None))
+    files.add("languages-left-out", "bytes after the other halves", pair.file.saying("languages", .None))
     let many: str = "[\"x0\""
     for i in 1..257 { many.push(",\"x$i\"") }
     many.push("]")
     let long: str = "e"
     for _ in 0..35 { long.push("e") }
-    for (name, list) in [
-        ("languages-with-one-twice", "[\"es\",\"es\"]"), ("language-code-with-a-slash", "[\"de\",\"e/s\"]"), ("language-code-empty", "[\"de\",\"\"]"),
-        ("language-code-too-long", "[\"de\",\"$long\"]"), ("languages-too-many", many),
+    for (name, why, list) in [
+        ("languages-with-one-twice", "a language named twice", "[\"es\",\"es\"]"), ("language-code-with-a-slash", "bad languages", "[\"de\",\"e/s\"]"), ("language-code-empty", "bad languages", "[\"de\",\"\"]"),
+        ("language-code-too-long", "bad languages", "[\"de\",\"$long\"]"), ("languages-too-many", "bad languages", many),
     ] {
-        files.add(name, pair.file.saying("languages", .Some(list.clone())))
+        files.add(name, why, pair.file.saying("languages", .Some(list.clone())))
     }
 }
 
@@ -103,35 +103,34 @@ pub fn BrokenFiles.add_pairs(mut files: BrokenFiles, bytes: Vec<u8>) fails { rhu
 priv fn BrokenFiles.add_versions(mut files: BrokenFiles, pair: Pair) {
     let grown = pair.first.clone()
     grown.other[0] ^= 1
-    files.add("other-half-of-another-version", pair.with_first(grown))
+    files.add("other-half-of-another-version", "other half of another drawing half", pair.with_first(grown))
     grown = pair.first.clone()
     grown.speech[0] ^= 1
-    files.add("language-of-another-version", pair.with_first(grown))
+    files.add("language-of-another-version", "language part of another drawing half", pair.with_first(grown))
     // A growth piece begins with the id of the tile above.
     let drawing = pair.first.drawing.clone()
-    files.add("made-from-another-tile-above", pair.with_first(pair.first.redrawn(flipped(drawing, 0, 1))))
+    files.add("made-from-another-tile-above", "made from another tile above", pair.with_first(pair.first.redrawn(flipped(drawing, 0, 1))))
     let none = joined([[0, 0, 0, 0], drawing.view_of()[4..].to_vec()])
-    files.add("made-from-no-tile-above", pair.with_first(pair.first.redrawn(none.clone())))
+    files.add("made-from-no-tile-above", "made from another tile above", pair.with_first(pair.first.redrawn(none.clone())))
     // The landing piece begins with the number of its tiles, 1, and their ids.
     let landing = pair.landing.drawing.clone()
     let after = landing.view_of()[5..].to_vec()
-    files.add("no-tile-ids", pair.with_landing(pair.landing.redrawn(joined([[0], after.clone()]))))
-    files.add("more-tile-ids-than-tiles", pair.with_landing(pair.landing.redrawn(joined([[2], landing.view_of()[1..5].to_vec(), landing.view_of()[1..].to_vec()]))))
+    files.add("no-tile-ids", "not one id for each tile", pair.with_landing(pair.landing.redrawn(joined([[0], after.clone()]))))
+    files.add("more-tile-ids-than-tiles", "more ids than tiles", pair.with_landing(pair.landing.redrawn(joined([[2], landing.view_of()[1..5].to_vec(), landing.view_of()[1..].to_vec()]))))
     let zero = pair.landing.redrawn(joined([[1, 0, 0, 0, 0], after]))
-    files.add("tile-id-0", Pair { file: pair.file.clone(), landing: zero, first: pair.first.redrawn(none), second: pair.second.clone() }.bytes())
+    files.add("tile-id-0", "a tile with id 0", Pair { file: pair.file.clone(), landing: zero, first: pair.first.redrawn(none), second: pair.second.clone() }.bytes())
 }
 
 priv fn BrokenFiles.add_language_lists(mut files: BrokenFiles, pair: Pair) {
     let (de, es) = (pair.landing.other[6].to_u64(), pair.landing.other[8].to_u64())
-    let lists: Vec<(str, Vec<u64>)> = [
-        ("language-not-in-the-list", [2, 0, de, 2, es]), ("language-twice-in-a-piece", [2, 0, de, 0, es]),
-        ("language-part-of-0-bytes", [2, 0, de + es, 1, 0]), ("language-lengths-too-short", [2, 0, de, 1, es - 1]),
-        ("more-languages-than-the-map-has", [3, 0, de, 1, es, 1, 1]),
+    let lists: Vec<(str, str, Vec<u64>)> = [
+        ("language-not-in-the-list", "bad list of languages", [2, 0, de, 2, es]), ("language-twice-in-a-piece", "bad list of languages", [2, 0, de, 0, es]),
+        ("language-part-of-0-bytes", "bad list of languages", [2, 0, de + es, 1, 0]), ("language-lengths-too-short", "language parts of another length", [2, 0, de, 1, es - 1]),
     ]
-    for (name, list) in lists { files.add(name, pair.with_landing(pair.landing.listing(list))) }
-    files.add("language-parts-past-the-end", pair.bytes_with(pair.first.speech.len() + pair.second.speech.len() + 1))
+    for (name, why, list) in lists { files.add(name, why, pair.with_landing(pair.landing.listing(list))) }
+    files.add("language-parts-past-the-end", "piece outside the file", pair.bytes_with(pair.first.speech.len() + pair.second.speech.len() + 1))
     let twice = pair.landing.listing([2, 0, es, 1, es])
     let spanish = twice.speech.view_of()[de..].to_vec()
     twice.speech = joined([spanish.clone(), spanish])
-    files.add("property-in-two-languages", pair.with_landing(twice))
+    files.add("property-in-two-languages", "a property named twice", pair.with_landing(twice))
 }

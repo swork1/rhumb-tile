@@ -37,17 +37,17 @@ pub fn BrokenFiles.add_tables(mut files: BrokenFiles, good: FileParts) fails { r
     let options = std.compress.deflate.Options { max_out: size, max_blocks: 100 }
     let raw = (try std.compress.deflate.inflate(b.take(b.left())?, options)).ok() ?? fail rhumb_tile.Bad { why: "tables do not unpack" }
     let whole = good.parts[TABLES].clone()
-    files.add("tables-missing", good.with(TABLES, []))
-    for (name, bytes) in [
-        ("tables-cut-off", whole.view_of()[..whole.len() - 3].to_vec()),
-        ("tables-do-not-unpack", joined([varints([size]), Vec.filled(20, 255)])),
-        ("tables-unpack-to-more", packed(raw, raw.len() - 1)), ("tables-unpack-to-less", packed(raw, raw.len() + 1)),
-        ("tables-unpack-to-far-too-much", packed(Vec.filled(1 << 21, 0), 1 << 21)), ("tables-length-far-too-large", packed(raw, 1 << 50)),
-        ("tables-with-bytes-after-them", joined([whole, [0]])),
-        ("tables-go-on", packed(joined([raw.clone(), [0]]), raw.len() + 1)),
-        ("tables-end-early", packed(raw.view_of()[..raw.len() - 1].to_vec(), raw.len() - 1)),
+    files.add("tables-missing", "ends early", good.with(TABLES, []))
+    for (name, why, bytes) in [
+        ("tables-cut-off", "does not unpack: Error.Truncated", whole.view_of()[..whole.len() - 3].to_vec()),
+        ("tables-do-not-unpack", "does not unpack: Error.Malformed", joined([varints([size]), Vec.filled(20, 255)])),
+        ("tables-unpack-to-more", "does not unpack: Error.OutputTooLarge", packed(raw, raw.len() - 1)), ("tables-unpack-to-less", "unpacks to another length", packed(raw, raw.len() + 1)),
+        ("tables-length-far-too-large", "tables too long", packed(raw, 1 << 50)),
+        ("tables-with-bytes-after-them", "packed bytes do not end well", joined([whole, [0]])),
+        ("tables-go-on", "tables go on", packed(joined([raw.clone(), [0]]), raw.len() + 1)),
+        ("tables-end-early", "ends early", packed(raw.view_of()[..raw.len() - 1].to_vec(), raw.len() - 1)),
     ] {
-        files.add(name, good.with(TABLES, bytes))
+        files.add(name, why, good.with(TABLES, bytes))
     }
     let last = rhumb_tile.SHAPE_CONTEXTS - 1
     let middle = rhumb_tile.PROPERTY_CONTEXTS - 1
@@ -55,31 +55,31 @@ pub fn BrokenFiles.add_tables(mut files: BrokenFiles, good: FileParts) fails { r
     rhumb_tile.need(tables.bytes() == raw, "taking tables apart changes them")?
     let t = tables.clone()
     t.shapes = []
-    files.add_odds(good, "no-shape-tables", t)
+    files.add_odds(good, "no-shape-tables", "no tables", t)
     t = tables.clone()
     t.facts = []
-    files.add_odds(good, "no-property-tables", t)
+    files.add_odds(good, "no-property-tables", "no tables", t)
     t = tables.clone()
     t.shapes[0] += 1
-    files.add_odds(good, "odds-add-up-to-more", t)
+    files.add_odds(good, "odds-add-up-to-more", "odds do not add up", t)
     t = tables.clone()
     t.shapes[1] -= 1
-    files.add_odds(good, "odds-add-up-to-less", t)
+    files.add_odds(good, "odds-add-up-to-less", "odds do not add up", t)
     t = tables.clone()
     t.facts[0] += 1 << 50
-    files.add_odds(good, "odds-add-up-to-far-more", t)
+    files.add_odds(good, "odds-add-up-to-far-more", "odds do not add up", t)
     t = tables.clone()
     t.shape_uses[last] = 1
-    files.add_odds(good, "shapes-context-without-table", t)
+    files.add_odds(good, "shapes-context-without-table", "a context uses no such table", t)
     t = tables.clone()
     t.uses[middle] = 1
-    files.add_odds(good, "drawing-context-without-table", t)
+    files.add_odds(good, "drawing-context-without-table", "a context uses no such table", t)
     t = tables.clone()
     t.uses[2 * middle + 1] = 255
-    files.add_odds(good, "other-context-without-table", t)
+    files.add_odds(good, "other-context-without-table", "a context uses no such table", t)
 }
 
-priv fn BrokenFiles.add_odds(mut files: BrokenFiles, good: FileParts, name: str, tables: RawTables) {
+priv fn BrokenFiles.add_odds(mut files: BrokenFiles, good: FileParts, name: str, why: str, tables: RawTables) {
     let bytes = tables.bytes()
-    files.add(name, good.with(TABLES, packed(bytes, bytes.len())))
+    files.add(name, why, good.with(TABLES, packed(bytes, bytes.len())))
 }

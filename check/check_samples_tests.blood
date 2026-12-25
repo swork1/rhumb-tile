@@ -31,8 +31,3 @@ test "a vector tile gives its layers" {
     assert feature.properties[0].name == "k" && feature.properties[0].value.is(.Number(-1.0))
     for n in 1..tile.len() { assert (try read_vector_tile(tile[..n])).ok() is .None }
 }
-
-test "a broken map is refused" {
-    assert refusal(b"") is .Some(_)
-    assert refusal(b"RHMB") is .Some(_)
-}

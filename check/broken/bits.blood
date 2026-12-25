@@ -26,14 +26,13 @@ priv fn Luck.below(mut luck: Luck, n: u64) -> u64 {
 priv fn BrokenFiles.keep(mut files: BrokenFiles, part: str, move bytes: Vec<u8>) {
     let .Some(why) = refusal(bytes) else { return }
     let name: str = "$part-${as_name(why)}"
-    if !files.list.any({ f => f.name == name }) { files.add(name, bytes) }
+    if !files.list.any({ f => f.name == name }) { files.add(name, why, bytes) }
 }
 
-/// The same, but only if the drawing half of the smallest sample did not give that reason.
+/// The same, but only if no other file gives that reason.
 priv fn BrokenFiles.keep_new(mut files: BrokenFiles, part: str, move bytes: Vec<u8>) {
     let .Some(why) = refusal(bytes) else { return }
-    let known: str = "drawing-${as_name(why)}"
-    if !files.list.any({ f => f.name == known }) { files.keep(part, bytes) }
+    if !files.list.any({ f => f.why == why }) { files.keep(part, bytes) }
 }
 
 /// A sentence as the name of a file, without what comes after a colon.

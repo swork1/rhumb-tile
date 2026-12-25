@@ -82,7 +82,7 @@ test "of very many holes only the largest are kept open" {
     }
     d.add(3, rings, false)
     let roles = roles_of(d.shapes)
-    assert roles[1] == .LeftOut && roles[600] == .Hole
+    assert roles[1] == .LeftOut && roles[600] == .Hole && roles.count({ r => r == .Hole }) == 499
     let written = write_shapes(d.shapes, 4096, Follows.nothing())?
     assert comes_back(written, d.shapes)? && filled(read_back(written, rhumb_tile.AboveParts.none())?) == size_of(d.shapes)
 }

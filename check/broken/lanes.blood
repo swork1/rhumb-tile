@@ -88,20 +88,29 @@ priv fn LanePieces.mixed(p: LanePieces, from: u64, lane: u64) -> Vec<u8> fails {
 
 pub fn BrokenFiles.add_lanes(mut files: BrokenFiles) fails { rhumb_tile.Bad, BadAnswer, rhumb_tile_writer.Unfit } {
     let good = LanePieces.of(two_lanes(false)?)?
-    files.add("lanes-do-not-agree-on-what-is-below", good.mixed(3, 1)?)
-    files.add("lane-without-the-tile", good.mixed(4, 1)?)
-    files.add("layer-in-two-lanes", good.mixed(1, 0)?)
+    files.add("lanes-do-not-agree-on-what-is-below", "lanes do not agree on the places below", good.mixed(3, 1)?)
+    files.add("lane-without-the-tile", "a lane lacks a tile", good.mixed(4, 1)?)
+    files.add("layer-in-two-lanes", "a layer is in two lanes", good.mixed(1, 0)?)
     let split = FileParts.of(two_lanes(true)?)
     let pages = split.parts[PAGES].clone()
     let root = split.parts[ROOT].clone()
     // The page of 1-0-1 comes last.
-    files.add("page-below-goes-on", {
+    files.add("page-below-goes-on", "page too long", {
         let longer = split.clone()
         longer.change(PAGES, joined([pages, [0]]))
         longer.change(ROOT, one_longer(root))
         longer.bytes()
     })
-    files.add("page-below-past-the-end", split.with(ROOT, one_longer(root)))
+    files.add("page-below-past-the-end", "page outside the file", split.with(ROOT, one_longer(root)))
+    // The first page below says where both kinds of halves start, then how many top places it has.
+    let b = rhumb_tile.Bytes.new(split.parts[PAGES])
+    for _ in 0..2 { let _ = b.varint()? }
+    let count = split.parts[PAGES].len() - b.left()
+    files.add("page-below-with-two-top-places", "page has more than one top place", split.with(PAGES, flipped(split.parts[PAGES], count, 3)))
+    // In the root page: both starts, one top place, its x and y, its two halves, and then which places below have something.
+    b = rhumb_tile.Bytes.new(root)
+    for _ in 0..7 { let _ = b.varint()? }
+    files.add("page-with-a-fifth-place-below", "bad places below", split.with(ROOT, flipped(root, root.len() - b.left(), 16)))
 }
 
 /// A root page that says that its last page is one byte longer.

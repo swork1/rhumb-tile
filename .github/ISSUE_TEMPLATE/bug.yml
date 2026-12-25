@@ -11,7 +11,7 @@ body:
   - type: textarea
     id: command
     attributes:
-      label: The command you ran and what it printed
+      label: What you ran and what it printed, or the part of the spec it is about
       description: Remove anything private first. Issues here are public.
       render: text
     validations:
@@ -24,6 +24,6 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version, and your operating system
+      label: The draft number or the commit, and your operating system
     validations:
       required: true

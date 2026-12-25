@@ -54,7 +54,6 @@ fn load(mut map: rhumb_tile.Map, place: rhumb_tile.Place) -> Option<u64> fails {
 - Open the map with `rhumb_tile.Map.open_start(start)`. The first 16 KB are usually enough. `rhumb_tile.FileHead.read(start)?.tables.end` says how many bytes it takes at least.
 - `map.wanted` says which parts to read, at first everything. `map.wanted = rhumb_tile.Wanted.drawing()` reads only what the map is drawn from. Later, set `map.wanted.other = true` for the other properties and the ids, or `map.wanted.languages = [1]` for one language, and load the tile again: only what it lacks is needed.
 - `map.places` reads the whole map, so it does not work this way.
-- The map keeps every tile it has read. To free that memory, open it again.
 
 ## Write a map
 
@@ -79,7 +78,8 @@ fn one_trail() -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
 }
 ```
 
-- `kind` is 1 for points, 2 for lines, and 3 for areas. The point that closes a ring is left out.
+- `kind` is 1 for points, 2 for lines, and 3 for areas.
+- **Areas:** every part is a ring with `closed: true`, without the point that closes it. A hole comes right after the outline it is in, and goes round the other way.
 - The writer works out `role`, `triangles`, `parent` and `grows` itself.
 - `source` says where a property goes: `.Drawing` for what the map is drawn from, `.Other` for the rest, or `.Language(n)` for language `n` in the settings.
 - Something that a file cannot hold gives an `Unfit` that says why.
@@ -89,7 +89,8 @@ fn one_trail() -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
 | Setting | What it does |
 | --- | --- |
 | `Settings.whole(min, max)` | A good start for online maps: every zoom is stored whole. |
-| `landing`, `fresh` | Which zooms are stored whole. See [choosing landing zooms](../SPEC.md#choosing-landing-zooms). |
+| `landing` | The zooms that are stored whole. See [choosing landing zooms](../SPEC.md#choosing-landing-zooms). |
+| `fresh` | Those of them that are not also stored as [growth](../SPEC.md#3-pieces), which is what a tile adds to the one above. |
 | `splits` | Where the lists of pieces are split up. Leave it out, and the writer picks. |
 | `lanes`, `lane_of` | Which layers can be read side by side. Without them there is one lane. |
 | `languages` | The languages that are stored on their own. |
@@ -113,6 +114,8 @@ fn update(move old: Vec<u8>, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile
 - Keep the other settings as they were. Other zooms, lanes or languages give the map another tables id, and viewers download it all again.
 - After big changes the old tables fit less well, and pieces get larger. Leave `before` out once to learn new ones.
 
-## What the writer does not do yet
+## What is not done yet
 
-- **Large maps:** all tiles and the finished file must fit in memory.
+- **Large maps:** for the writer, all tiles and the finished file must fit in memory.
+- **Long visits:** the reader keeps every tile it has read. To free that memory, open the map again.
+- **Map servers:** the reader takes parts of a file, not yet the [answers of a server](../SPEC.md#13-asking-a-server).

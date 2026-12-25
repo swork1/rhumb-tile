@@ -16,7 +16,7 @@ The zip files hold the tiles these maps were made from, as Mapbox Vector Tiles n
 
 ## The JSON files
 
-One object: place (`z-x-y`) to a list of layers. A feature has:
+One object: place (`z-x-y`) to a list of layers. A layer has `name`, `extent`, `version` and `features`. A feature has:
 
 - `type`, 0 to 3;
 - `id`, as text, because JSON numbers cannot hold every id;

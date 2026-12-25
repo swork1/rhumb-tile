@@ -1,0 +1,97 @@
+namespace rhumb_tile_writer
+
+/// Gives a map what it needs for a tile, and says how many bytes that was.
+fn give_all(mut map: rhumb_tile.Map, bytes: [u8], place: rhumb_tile.Place, way: rhumb_tile.Way) -> u64 fails { rhumb_tile.Bad } {
+    let given: u64 = 0
+    // A page, the pages below it, the halves, the language parts: never more turns than this.
+    for _ in 0..8 {
+        let needed = map.needs(place, way)?
+        if needed.len() == 0 { return given }
+        for at in needed {
+            given += at.len()
+            map.give(at, bytes[at.start..at.end].to_vec())?
+        }
+    }
+    fail rhumb_tile.Bad { why: "it always needs more" }
+}
+
+/// The layers of a tile, in all lanes. Fails when there is no tile.
+fn layers_at(mut map: rhumb_tile.Map, place: rhumb_tile.Place, way: rhumb_tile.Way) -> Vec<rhumb_tile.Layer> fails { rhumb_tile.Bad } {
+    let number = map.tile(place, way)? ?? fail rhumb_tile.Bad { why: "no tile" }
+    let found: Vec<rhumb_tile.Layer> = []
+    for lane in map.lanes(number) {
+        let .Some(tile) = lane.tile(place) else { continue }
+        for layer in tile.layers { found.push(layer.clone()) }
+    }
+    found
+}
+
+/// Whether the layers have columns from this source.
+fn some_from(layers: Vec<rhumb_tile.Layer>, source: rhumb_tile.Source) -> bool {
+    layers.any({ l => l.columns.any({ c => c.source == source && c.list.len() > 0 }) })
+}
+
+/// A map with lanes, languages, pages at zoom 2, and growth at zooms 3 and 4.
+fn map_in_many_parts(mut words: rhumb_tile.Words) -> Vec<u8> fails { Unfit } {
+    let settings = whole_with_languages(0, 4)
+    settings.landing = [0, 1, 2]
+    settings.fresh = [1]
+    settings.lanes = 2
+    settings.lane_of = [LayerLane { layer: "water", lane: 1 }]
+    settings.splits = .Some([2, 3])
+    write_map(settings, words, some_tiles(0, 4, mut words))?
+}
+
+test "from its start and what it asks for, a map gives the same tiles" {
+    let words = rhumb_tile.Words.new()
+    let bytes = map_in_many_parts(mut words)?
+    let start = rhumb_tile.FileHead.read(bytes)?.tables.end
+    for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
+        for tile in some_tiles(0, 4, mut words) {
+            let map = rhumb_tile.Map.open_start(bytes[..start])?
+            let given = give_all(mut map, bytes, tile.place, way)?
+            assert given < bytes.len() - start
+            let layers = layers_at(mut map, tile.place, way)?
+            assert layers.len() == tile.layers.len()
+            for layer in layers { assert tile.layers.any({ l => is_same(l, words, layer, map.words) }) }
+        }
+    }
+}
+
+test "a map reads only the parts that are wanted, and adds others later" {
+    let words = rhumb_tile.Words.new()
+    let bytes = map_in_many_parts(mut words)?
+    let start = rhumb_tile.FileHead.read(bytes)?.tables.end
+    let map = rhumb_tile.Map.open_start(bytes[..start])?
+    // Seed 402 of `one_tile`: it has names in language 1. It is a growth tile, two zooms below its landing tile.
+    let place = rhumb_tile.Place { z: 4, x: 2, y: 0 }
+    map.wanted = rhumb_tile.Wanted.drawing()
+    let _ = give_all(mut map, bytes, place, .Landing)?
+    let drawn = layers_at(mut map, place, .Landing)?
+    assert some_from(drawn, .Drawing) && !some_from(drawn, .Other) && drawn.all({ l => l.ids.len() == 0 })
+    map.wanted.other = true
+    // What it does not have yet is an error, and does no harm.
+    assert (try map.tile(place, .Landing)).ok() is .None
+    let _ = give_all(mut map, bytes, place, .Landing)?
+    let more = layers_at(mut map, place, .Landing)?
+    assert some_from(more, .Other) && !some_from(more, .Language(1)) && more.all({ l => l.ids.len() > 0 })
+    map.wanted.languages = [0]
+    assert map.needs(place, .Landing)?.len() == 0
+    map.wanted.languages = [1]
+    let _ = give_all(mut map, bytes, place, .Landing)?
+    assert some_from(layers_at(mut map, place, .Landing)?, .Language(1))
+    assert map.needs(place, .Landing)?.len() == 0
+}
+
+test "a start that is too short, and parts of another length, are refused" {
+    let words = rhumb_tile.Words.new()
+    let bytes = map_in_many_parts(mut words)?
+    let start = rhumb_tile.FileHead.read(bytes)?.tables.end
+    assert (try rhumb_tile.MapFile.open_start(bytes[..start - 1])) is .Err(_)
+    let map = rhumb_tile.Map.open_start(bytes[..start])?
+    let place = rhumb_tile.Place { z: 0, x: 0, y: 0 }
+    assert (try map.tile(place, .Landing)).ok() is .None
+    assert (try map.places(.Landing)).ok() is .None
+    let root = map.needs(place, .Landing)?[0]
+    assert (try map.give(root, bytes[root.start..root.end - 1].to_vec())).ok() is .None
+}

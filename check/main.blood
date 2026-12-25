@@ -115,7 +115,8 @@ priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile
         if tiles != right.names.len() { return Found { good: false, says: "$tiles tiles, not ${right.names.len()}" } }
         if count.wrong > 0 { return Found { good: false, says: "${count.wrong} of ${count.areas} areas are filled wrong" } }
     }
-    Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, and ${count.areas} areas filled right" }
+    if check_in_parts(bytes, right)? is .Some(why) { return Found { good: false, says: "read in parts, $why" } }
+    Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, also read in parts, and ${count.areas} areas filled right" }
 }
 
 /// Writes a sample again, and checks what comes out like the sample itself.

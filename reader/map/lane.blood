@@ -14,6 +14,8 @@ pub struct Spot {
 pub struct Lane {
     pub spots: Vec<Spot>,
     pub tiles: Vec<Tile>,
+    /// How much more its other parts may hold; see [[ROOM]].
+    pub room: u64,
 }
 
 pub fn Lane.spot(lane: Lane, place: Place) -> Option<Spot> {

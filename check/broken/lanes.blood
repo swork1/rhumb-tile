@@ -49,7 +49,7 @@ priv fn LanePieces.of(bytes: Vec<u8>) -> LanePieces fails { rhumb_tile.Bad } {
     let places: Vec<(u64, u64, u64)> = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1), (2, 0, 2)]
     for (z, x, y) in places {
         let at = file.find(rhumb_tile.Piece { place: rhumb_tile.Place { z, x, y }, grows: false })? ?? fail rhumb_tile.Bad { why: "no such piece" }
-        found.pieces.push(PieceBytes { drawing: file.part(at.drawing).to_vec(), other: file.part(at.other).to_vec(), speech: [] })
+        found.pieces.push(PieceBytes { drawing: file.part(at.drawing)?.to_vec(), other: file.part(at.other)?.to_vec(), speech: [] })
     }
     rhumb_tile.need(found.bytes() == bytes, "taking the lanes apart changes them")?
     found

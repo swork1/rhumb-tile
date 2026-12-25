@@ -25,7 +25,7 @@ fn Pair.of(bytes: Vec<u8>) -> Pair fails { rhumb_tile.Bad } {
         rhumb_tile.Piece { place: rhumb_tile.Place { z: 1, x: 1, y: 1 }, grows: true },
     ] {
         let at = file.find(piece)? ?? fail rhumb_tile.Bad { why: "no such piece" }
-        found.push(PieceBytes { drawing: file.part(at.drawing).to_vec(), other: file.part(at.other).to_vec(), speech: file.part(at.speech).to_vec() })
+        found.push(PieceBytes { drawing: file.part(at.drawing)?.to_vec(), other: file.part(at.other)?.to_vec(), speech: file.part(at.speech)?.to_vec() })
     }
     let pair = Pair { file: FileParts.of(bytes), landing: found[0].clone(), first: found[1].clone(), second: found[2].clone() }
     rhumb_tile.need(pair.bytes() == bytes, "taking the pair apart changes it")?

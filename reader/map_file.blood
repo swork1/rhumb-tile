@@ -1,0 +1,191 @@
+/// The map file: its head, and the pages that say where every piece is (sections 2 and 3 of the spec).
+namespace rhumb_tile
+
+const FORMAT: u8 = 12
+const HEAD: u64 = 41
+const TEXT_MOST: u64 = 1 << 20
+const PAGE_MOST: u64 = 1 << 24
+pub const HALF_MOST: u64 = 1 << 26
+
+/// Bytes `start` to `end` of the file.
+@derive(Copy, Eq, Show)
+pub struct Range {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// A place at a landing zoom on its own, or what a band adds to the tile above its top place.
+@derive(Copy, Eq, Show)
+pub struct Piece {
+    pub place: Place,
+    pub grows: bool,
+}
+
+pub fn Piece.key(p: Piece) -> u64 { p.place.key() << 1 | (if p.grows { 1 } else { 0 }) }
+
+/// Where the parts of a piece are.
+@derive(Copy)
+pub struct Where {
+    pub drawing: Range,
+    pub other: Range,
+    /// All language parts together; empty when the map has no languages.
+    pub speech: Range,
+}
+
+pub struct MapFile {
+    pub bytes: [u8],
+    pub about: Description,
+    pub tables: Tables,
+    /// The places at the first zoom.
+    pub tops: Vec<Place>,
+    pieces: std.BTreeMap<u64, Where>,
+    /// The pages below those that were read, by place; `.None` once a page is read itself.
+    pages: std.BTreeMap<u64, Option<Range>>,
+    /// Where the other pages, the drawing halves, the other halves and the language parts start.
+    pages_at: u64,
+    drawing_at: u64,
+    other_at: u64,
+    speech_at: u64,
+}
+
+pub fn MapFile.open(bytes: [u8]) -> MapFile fails { Bad } {
+    need(bytes.len() >= HEAD, "file ends early")?
+    need(bytes[..4].eq(b"RHMB"), "not a Rhumb file")?
+    need(bytes[4] == FORMAT, "not this format number")?
+    let text = little_endian(bytes, 5, 4)
+    let tables = little_endian(bytes, 9, 4)
+    let root = little_endian(bytes, 13, 4)
+    need(text <= TEXT_MOST && tables <= TEXT_MOST && root <= PAGE_MOST, "description, tables or root page too long")?
+    let pages_at = HEAD + text + tables + root
+    let drawing_at = pages_at + whole_length(bytes, 17)?
+    let other_at = drawing_at + whole_length(bytes, 25)?
+    let speech_at = other_at + whole_length(bytes, 33)?
+    need(pages_at <= bytes.len() && speech_at <= bytes.len(), "file ends early")?
+    let about = Description.read(bytes[HEAD..HEAD + text])?
+    need(about.languages.len() > 0 || speech_at == bytes.len(), "bytes after the other halves")?
+    let file = MapFile {
+        bytes, about, tables: Tables.read(bytes[HEAD + text..HEAD + text + tables])?,
+        tops: [], pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), pages_at, drawing_at, other_at, speech_at,
+    }
+    let first = file.about.min
+    file.read_page(Range { start: HEAD + text + tables, end: pages_at }, first, .None)?
+    file
+}
+
+/// A length that the head keeps as a 64-bit float.
+priv fn whole_length(bytes: [u8], at: u64) -> u64 fails { Bad } {
+    let v = std.f64.from_bits(little_endian(bytes, at, 8))
+    need(v >= 0.0 && v < 9007199254740992.0 && v == v.floor(), "bad length")?
+    v.to_u64()
+}
+
+/// The bytes of a part of the file.
+pub fn MapFile.part(file: MapFile, at: Range) -> [u8] { file.bytes[at.start..at.end] }
+
+/// Where a piece is, or `.None` when the map is empty there. Reads the pages on the way.
+pub fn MapFile.find(mut file: MapFile, piece: Piece) -> Option<Where> fails { Bad } {
+    for i in 0..file.about.splits.len() {
+        let split = file.about.splits[i]
+        if split > piece.place.z { break }
+        let place = piece.place.above(piece.place.z - split)
+        let .Some(page) = file.pages.get_cloned(place.key()) else { return .None }
+        if page is .Some(range) {
+            file.pages.insert(place.key(), .None)
+            file.read_page(range, split, .Some(place))?
+        }
+    }
+    file.pieces.get_cloned(piece.key())
+}
+
+/// Reads one page: the root page, or the one for `top`.
+priv fn MapFile.read_page(mut file: MapFile, page: Range, zoom: u64, top: Option<Place>) fails { Bad } {
+    need(page.end - page.start <= PAGE_MOST, "page too long")?
+    let last = file.about.deepest
+    for split in file.about.splits { if split > zoom { last = std.num.min(last, split - 1) } }
+    let walk = PageWalk {
+        b: Bytes.new(file.bytes[page.start..page.end]),
+        at: [file.drawing_at, file.other_at, file.speech_at],
+        ends: [file.other_at, file.speech_at, file.bytes.len()],
+        kinds: if file.about.languages.len() > 0 { 3 } else { 2 },
+        last, tops: [], found: [], under: [],
+    }
+    walk.read(file.about, zoom, top)?
+    let start = file.pages_at + walk.b.varint()?
+    let pages: Vec<Range> = []
+    for _ in walk.under {
+        let end = start + walk.b.varint()?
+        need(end <= file.drawing_at, "page outside the file")?
+        pages.push(Range { start, end })
+        start = end
+    }
+    need(walk.b.left() == 0, "page too long")?
+    let PageWalk { tops, found, under, .. } = walk
+    if top is .None { file.tops = tops }
+    for piece in found {
+        need(!file.pieces.contains(piece.key), "piece listed twice")?
+        file.pieces.insert(piece.key, piece.at)
+    }
+    for i in 0..under.len() {
+        need(!file.pages.contains(under[i].key()), "page listed twice")?
+        file.pages.insert(under[i].key(), .Some(pages[i]))
+    }
+}
+
+/// A page while it is read.
+priv struct PageWalk {
+    b: Bytes,
+    /// Where the next drawing half, other half and language parts start, and where all of them end.
+    at: [u64; 3],
+    ends: [u64; 3],
+    /// How many of these three the map has.
+    kinds: u64,
+    /// The last zoom on this page.
+    last: u64,
+    tops: Vec<Place>,
+    found: Vec<FoundPiece>,
+    /// The places that have a page of their own.
+    under: Vec<Place>,
+}
+
+@derive(Copy)
+priv struct FoundPiece {
+    key: u64,
+    at: Where,
+}
+
+/// Reads the pieces of all places on this page.
+priv fn PageWalk.read(mut walk: PageWalk, about: Description, zoom: u64, top: Option<Place>) fails { Bad } {
+    for i in 0..walk.kinds { walk.at[i] += walk.b.varint()? }
+    let count = walk.b.varint()?
+    need((top is .None) || count == 1, "page has more than one top place")?
+    for _ in 0..count {
+        let place = Place { z: zoom, x: walk.b.varint()?, y: walk.b.varint()? }
+        need(place.is_real() && (top ?? place) == place, "page is for another place")?
+        walk.tops.push(place)
+        walk.visit(about, place)?
+    }
+}
+
+/// Reads what the page says about a place and the places below it.
+priv fn PageWalk.visit(mut walk: PageWalk, about: Description, place: Place) fails { Bad } {
+    if about.landing.contains(place.z) { walk.list(Piece { place, grows: false })? }
+    if about.grows_at(place.z) { walk.list(Piece { place, grows: true })? }
+    if place.z == about.deepest { return }
+    let some = walk.b.varint()?
+    need(some < 16, "bad places below")?
+    for q in 0..4 {
+        if some >> q & 1 == 0 { continue }
+        if place.z < walk.last { walk.visit(about, place.below(q))? } else { walk.under.push(place.below(q)) }
+    }
+}
+
+priv fn PageWalk.list(mut walk: PageWalk, piece: Piece) fails { Bad } {
+    let ranges: [Range; 3] = [Range { start: 0, end: 0 }; 3]
+    for i in 0..walk.kinds {
+        let n = walk.b.varint()?
+        need((n <= HALF_MOST || i == 2) && walk.at[i] + n <= walk.ends[i], "piece outside the file")?
+        ranges[i] = Range { start: walk.at[i], end: walk.at[i] + n }
+        walk.at[i] += n
+    }
+    walk.found.push(FoundPiece { key: piece.key(), at: Where { drawing: ranges[0], other: ranges[1], speech: ranges[2] } })
+}

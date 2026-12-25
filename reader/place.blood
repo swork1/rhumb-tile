@@ -1,0 +1,28 @@
+/// Places: the squares a map is cut into, four below each one.
+namespace rhumb_tile
+
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub z: u64,
+    pub x: u64,
+    pub y: u64,
+}
+
+/// Whether the map can have such a place at all.
+pub fn Place.is_real(p: Place) -> bool { p.z <= ZOOM_MOST && p.x < 1 << p.z && p.y < 1 << p.z }
+
+/// The place `up` zooms above this one that it lies in.
+pub fn Place.above(p: Place, up: u64) -> Place { Place { z: p.z - up, x: p.x >> up, y: p.y >> up } }
+
+/// Place `q` of the four below: 0 and 1 on top, 2 and 3 under them.
+pub fn Place.below(p: Place, q: u64) -> Place { Place { z: p.z + 1, x: 2 * p.x + q % 2, y: 2 * p.y + q / 2 } }
+
+/// One number for each place. They go up in the order of the list of places in a piece.
+pub fn Place.key(p: Place) -> u64 {
+    let key: u64 = 1
+    for i in 0..p.z {
+        let bit = p.z - 1 - i
+        key = key << 2 | (p.y >> bit & 1) << 1 | p.x >> bit & 1
+    }
+    key
+}

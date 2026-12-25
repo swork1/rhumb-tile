@@ -1,0 +1,46 @@
+namespace rhumb_tile
+
+test "varints end after 8 bytes and stay below 2^53" {
+    let b = Bytes.new(b"\x00\x7f\x80\x01\xff\xff\xff\xff\xff\xff\xff\x0f")
+    assert b.varint()? == 0
+    assert b.varint()? == 127
+    assert b.varint()? == 128
+    assert b.varint()? == (1 << 53) - 1
+    assert b.left() == 0
+    let too_large = Bytes.new(b"\x80\x80\x80\x80\x80\x80\x80\x10")
+    assert (try too_large.varint()).ok() is .None
+    let too_long = Bytes.new(b"\x80\x80\x80\x80\x80\x80\x80\x80\x00")
+    assert (try too_long.varint()).ok() is .None
+}
+
+test "nothing is read past the end" {
+    let b = Bytes.new(b"\x01\x02\x03")
+    assert (try b.u32()).ok() is .None
+    assert (try b.skip(4)).ok() is .None
+    assert b.skip(2)? == Range { start: 0, end: 2 }
+    assert b.u8()? == 3
+    assert (try b.u8()).ok() is .None
+    assert (try b.varint()).ok() is .None
+}
+
+test "zigzag gives small numbers of both signs" {
+    assert [zigzag(0), zigzag(1), zigzag(2), zigzag(3), zigzag(4)] == [0, -1, 1, -2, 2]
+    assert zigzag((1 << 53) - 1) == -(1 << 52)
+}
+
+test "bits counts the bits of a number" {
+    assert [bits(0), bits(1), bits(7), bits(8)] == [0, 1, 3, 4]
+}
+
+test "keys of places go up as a piece lists them" {
+    let top = Place { z: 3, x: 5, y: 2 }
+    let last = top.key()
+    for q in 0..4 {
+        let key = top.below(q).key()
+        assert key > last
+        assert top.below(q).above(1) == top
+        last = key
+    }
+    assert !Place { z: 2, x: 4, y: 0 }.is_real()
+    assert Place { z: 2, x: 3, y: 3 }.is_real()
+}

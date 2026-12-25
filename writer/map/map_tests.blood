@@ -1,0 +1,150 @@
+namespace rhumb_tile_writer
+
+fn one_tile(place: rhumb_tile.Place, seed: u64, mut words: rhumb_tile.Words) -> rhumb_tile.Tile {
+    let x = seed
+    let layer = plain_layer(words.number("roads"), 1 + next(mut x) % 6)
+    let (names, numbers): (Vec<rhumb_tile.Cell>, Vec<rhumb_tile.Cell>) = ([], [])
+    for i in 0..layer.shapes.features.len() {
+        names.push(.Text(words.number("road ${next(mut x) % 50}")))
+        numbers.push(if i % 2 == 0 { .Nothing } else { .Number((next(mut x) % 90).to_f64()) })
+        layer.ids.push(next(mut x) % 1000)
+    }
+    layer.columns.push(rhumb_tile.Columns { source: .Drawing, list: [rhumb_tile.Column { name: words.number("name"), cells: names.clone() }] })
+    layer.columns.push(rhumb_tile.Columns { source: .Other, list: [rhumb_tile.Column { name: words.number("lanes"), cells: numbers }] })
+    if seed % 3 == 0 {
+        layer.columns.push(rhumb_tile.Columns { source: .Language(1), list: [rhumb_tile.Column { name: words.number("name:es"), cells: names }] })
+    }
+    let tile = rhumb_tile.Tile { place, layers: [] }
+    tile.layers.push(layer)
+    if seed % 4 > 0 {
+        let water = plain_layer(words.number("water"), 2)
+        water.ids = [0, 0]
+        tile.layers.push(water)
+    }
+    tile
+}
+
+/// Tiles for all places at zooms `min` to `max` but a few.
+fn some_tiles(min: u64, max: u64, mut words: rhumb_tile.Words) -> Vec<rhumb_tile.Tile> {
+    let tiles: Vec<rhumb_tile.Tile> = []
+    for z in min..max + 1 {
+        for n in 0..1 << 2 * z {
+            if n % 7 == 3 && z > min { continue }
+            tiles.push(one_tile(rhumb_tile.Place { z, x: n % (1 << z), y: n >> z }, 100 * z + n, mut words))
+        }
+    }
+    tiles
+}
+
+/// Settings for `some_tiles`.
+fn whole_with_languages(min: u64, max: u64) -> Settings {
+    let settings = Settings.whole(min, max)
+    settings.languages = ["de", "es"]
+    settings
+}
+
+/// Whether a map gives back exactly these tiles, both ways.
+fn map_comes_back(bytes: [u8], tiles: Vec<rhumb_tile.Tile>, words: rhumb_tile.Words) -> bool fails { rhumb_tile.Bad } {
+    let map = rhumb_tile.Map.open(bytes)?
+    for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
+        let count: u64 = 0
+        for place in map.places(way)? { if map.tile(place, way)? is .Some(_) { count += 1 } }
+        if count != tiles.len() { return false }
+        for tile in tiles {
+            let .Some(number) = map.tile(tile.place, way)? else { return false }
+            let layers: u64 = 0
+            for lane in map.lanes(number) {
+                let .Some(back) = lane.tile(tile.place) else { return false }
+                for layer in back.layers {
+                    layers += 1
+                    if !tile.layers.any({ l => is_same(l, words, layer, map.words) }) { return false }
+                }
+            }
+            if layers != tile.layers.len() { return false }
+        }
+    }
+    true
+}
+
+fn is_same(a: rhumb_tile.Layer, a_words: rhumb_tile.Words, b: rhumb_tile.Layer, b_words: rhumb_tile.Words) -> bool {
+    let (one, other): (Vec<u8>, Vec<u8>) = ([], [])
+    push_layer(mut one, a, a_words)
+    push_layer(mut other, b, b_words)
+    one == other
+}
+
+test "a map with every zoom whole comes back, with lanes and languages" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 3)
+    settings.lanes = 2
+    settings.lane_of = [LayerLane { layer: "water", lane: 1 }]
+    settings.languages = ["de", "es"]
+    settings.name = .Some("A \"map\"")
+    let bytes = write_map(settings, words, some_tiles(0, 3, mut words))?
+    assert map_comes_back(bytes, some_tiles(0, 3, mut words), words)?
+}
+
+test "a map with bands and pages comes back" {
+    let words = rhumb_tile.Words.new()
+    let landings: Vec<Vec<u64>> = [[1], [1, 2], [1, 3], [1, 2, 4]]
+    let pages: Vec<Vec<u64>> = [[], [2], [3, 4]]
+    for landing in landings {
+        for splits in pages {
+            let settings = Settings.whole(1, 4)
+            settings.landing = landing.clone()
+            settings.fresh = []
+            settings.languages = ["de", "es"]
+            settings.splits = .Some(splits.clone())
+            let bytes = write_map(settings, words, some_tiles(1, 4, mut words))?
+            assert map_comes_back(bytes, some_tiles(1, 4, mut words), words)?
+        }
+    }
+}
+
+test "the writer splits pages only when they get too long" {
+    let words = rhumb_tile.Words.new()
+    let small = write_map(whole_with_languages(0, 3), words, some_tiles(0, 3, mut words))?
+    assert rhumb_tile.Map.open(small)?.file.about.splits.len() == 0
+    let settings = whole_with_languages(0, 7)
+    let large = write_map(settings, words, some_tiles(0, 7, mut words))?
+    let map = rhumb_tile.Map.open(large)?
+    assert map.file.about.splits.len() > 0
+    assert map_comes_back(large, some_tiles(0, 7, mut words), words)?
+}
+
+test "a map without tiles is a map" {
+    let bytes = write_map(Settings.whole(0, 5), rhumb_tile.Words.new(), [])?
+    assert map_comes_back(bytes, [], rhumb_tile.Words.new())?
+}
+
+test "the same tiles make the same file, and another tile another tile id" {
+    let (one, other) = (rhumb_tile.Words.new(), rhumb_tile.Words.new())
+    // Other numbers for the same texts must not matter.
+    other.number("road 7")
+    let first = write_map(whole_with_languages(0, 2), one, some_tiles(0, 2, mut one))?
+    assert first == write_map(whole_with_languages(0, 2), other, some_tiles(0, 2, mut other))?
+    let settings = whole_with_languages(0, 2)
+    let ids = tile_ids(Tiles.sort(settings, one, some_tiles(0, 2, mut one))?, one)
+    let changed = some_tiles(0, 2, mut one)
+    changed[1].layers[0].ids[0] += 1
+    let new_ids = tile_ids(Tiles.sort(settings, one, move changed)?, one)
+    assert ids[0] == new_ids[0] && ids[1] != new_ids[1] && ids[2] == new_ids[2]
+}
+
+test "what a map cannot hold is refused" {
+    let words = rhumb_tile.Words.new()
+    let place = rhumb_tile.Place { z: 1, x: 0, y: 1 }
+    let good = Settings.whole(0, 2)
+    assert (try write_map(Settings.whole(3, 2), words, [])).ok() is .None
+    assert (try write_map(good, words, [one_tile(place, 1, mut words), one_tile(place, 2, mut words)])).ok() is .None
+    assert (try write_map(good, words, [one_tile(rhumb_tile.Place { z: 3, x: 0, y: 0 }, 1, mut words)])).ok() is .None
+    assert (try write_map(good, words, [one_tile(rhumb_tile.Place { z: 1, x: 2, y: 0 }, 1, mut words)])).ok() is .None
+    // A property in a language that the map does not have.
+    assert (try write_map(good, words, [one_tile(place, 3, mut words)])).ok() is .None
+    let twice = one_tile(place, 1, mut words)
+    twice.layers[0].columns[1].list[0].name = words.number("name")
+    assert (try write_map(good, words, [twice])).ok() is .None
+    let short = one_tile(place, 1, mut words)
+    short.layers[0].ids = []
+    assert (try write_map(good, words, [short])).ok() is .None
+}

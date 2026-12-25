@@ -1,0 +1,88 @@
+/// What a map's maker decides, and the description that comes of it (section 2 of the spec).
+namespace rhumb_tile_writer
+
+/// A layer that is not in lane 0. A lane is read on its own, so several readers can work side by side.
+pub struct LayerLane {
+    pub layer: str,
+    pub lane: u64,
+}
+
+pub struct Settings {
+    pub min: u64,
+    pub max: u64,
+    /// The landing zooms: every tile there is stored whole.
+    pub landing: Vec<u64>,
+    /// Landing zooms that are not also stored as growth.
+    pub fresh: Vec<u64>,
+    /// The zooms where a new page begins. Without them, the writer picks the ones that suit the map.
+    pub splits: Option<Vec<u64>> = .None,
+    pub lanes: u64 = 1,
+    pub lane_of: Vec<LayerLane> = [],
+    /// The languages that are stored on their own. A property says which one it is in; see [[rhumb_tile.Source]].
+    pub languages: Vec<str> = [],
+    /// Gives the map a tables id, which it needs to be on a server.
+    pub tables_id: bool = true,
+    pub name: Option<str> = .None,
+    pub credit: Option<str> = .None,
+}
+
+/// For an online map: every zoom is stored whole, so that a viewer gets only what it asks for.
+pub fn Settings.whole(min: u64, max: u64) -> Settings {
+    let (landing, fresh): (Vec<u64>, Vec<u64>) = ([], [])
+    for z in min..max + 1 {
+        landing.push(z)
+        if z > min { fresh.push(z) }
+    }
+    Settings { min, max, landing, fresh }
+}
+
+/// The average lengths of drawing halves by zoom.
+pub struct Means {
+    pub landing: Vec<u64>,
+    pub growth: Vec<u64>,
+}
+
+/// The description as JSON. `id` is the tables id.
+pub fn Settings.describe(settings: Settings, splits: Vec<u64>, id: Option<str>, means: Option<view Means>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if settings.name is .Some(name) { push_key(mut out, "name", std.json.encode<str>(name)) }
+    if settings.credit is .Some(credit) { push_key(mut out, "credit", std.json.encode<str>(credit)) }
+    push_key(mut out, "min", "${settings.min}")
+    push_key(mut out, "max", "${settings.max}")
+    push_key(mut out, "landing", list(settings.landing))
+    push_key(mut out, "splits", list(splits))
+    if settings.fresh.len() > 0 { push_key(mut out, "fresh", list(settings.fresh)) }
+    push_key(mut out, "lanes", "${settings.lanes}")
+    if settings.languages.len() > 0 { push_key(mut out, "languages", std.json.encode<Vec<str>>(settings.languages)) }
+    if id is .Some(tables) { push_key(mut out, "tables", std.json.encode<str>(tables)) }
+    if means is .Some(m) { push_key(mut out, "mean", "{\"a\":${list(m.landing)},\"g\":${list(m.growth)}}") }
+    out.push('}')
+    out
+}
+
+priv fn push_key(mut out: Vec<u8>, key: str, value: str) {
+    let text: str = "\"$key\":$value"
+    out.push(if out.len() == 0 { '{' } else { ',' })
+    out.push_bytes(std.bytes.of_str(text))
+}
+
+priv fn list(numbers: Vec<u64>) -> str { std.json.encode<Vec<u64>>(numbers) }
+
+/// A name for everything a viewer must know to read a piece: the tables, and how the map is cut up.
+pub fn Settings.name_tables(settings: Settings, tables: Vec<u8>) -> str {
+    let plain = Settings {
+        min: settings.min, max: settings.max, landing: settings.landing.clone(), fresh: settings.fresh.clone(),
+        lanes: settings.lanes, languages: settings.languages.clone(),
+    }
+    let all: Vec<u8> = [rhumb_tile.FORMAT]
+    all.push_bytes(plain.describe([], .None, .None))
+    all.push_bytes(tables)
+    let hash = std.hash.blake3(all)
+    let digits = std.bytes.of_str("0123456789abcdef")
+    let name: Vec<u8> = []
+    for i in 0..8 {
+        name.push(digits[(hash[i] >> 4).to_u64()])
+        name.push(digits[(hash[i] & 15).to_u64()])
+    }
+    (try std.bytes.to_str(name)).ok() ?? ""
+}

@@ -1,0 +1,85 @@
+/// The tiles of a map, sorted into lanes and checked.
+namespace rhumb_tile_writer
+
+pub struct Tiles {
+    /// For each lane, all tiles in the same order.
+    pub lanes: Vec<Vec<rhumb_tile.Tile>>,
+    /// The number of each tile, by [[rhumb_tile.Place.key]].
+    numbers: std.BTreeMap<u64, u64>,
+    /// Every place with a tile at or under it.
+    pub places: std.BTreeSet<u64>,
+    /// The places at the first zoom, sorted.
+    pub tops: Vec<rhumb_tile.Place>,
+}
+
+pub fn Tiles.sort(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile.Tile>) -> Tiles fails { Unfit } {
+    let found = Tiles { lanes: [], numbers: std.BTreeMap.new(), places: std.BTreeSet.new(), tops: [] }
+    for _ in 0..settings.lanes { found.lanes.push([]) }
+    for each in settings.lane_of { fits(each.lane < settings.lanes, "a layer is in a lane that is not there")? }
+    for tile in move tiles {
+        let place = tile.place
+        fits(place.is_real() && place.z >= settings.min && place.z <= settings.max, "a tile is not at a zoom of the map")?
+        fits(!found.numbers.contains(place.key()), "a place has two tiles")?
+        found.numbers.insert(place.key(), found.lanes[0].len())
+        found.note_place(place, settings.min)
+        for lane in mut found.lanes { lane.push(rhumb_tile.Tile { place, layers: [] }) }
+        let last = found.lanes[0].len() - 1
+        let names: Vec<u64> = []
+        for layer in move tile.layers {
+            check_layer(layer, words, settings.languages.len())?
+            fits(!names.contains(layer.name), "a tile has two layers with one name")?
+            names.push(layer.name)
+            let lane = settings.lane_for(words.text(layer.name))
+            found.lanes[lane][last].layers.push(layer)
+        }
+        fits(names.len() <= 4096, "a tile has more than 4,096 layers")?
+    }
+    found.tops.sort_by { a, b => a.key().cmp(b.key()) }
+    found
+}
+
+priv fn Settings.lane_for(settings: Settings, name: str) -> u64 {
+    for each in settings.lane_of { if each.layer == name { return each.lane } }
+    0
+}
+
+/// Notes that there is something at a place, and so at all places above it.
+priv fn Tiles.note_place(mut tiles: Tiles, place: rhumb_tile.Place, min: u64) {
+    for up in 0..place.z - min + 1 {
+        let over = place.above(up)
+        if !tiles.places.insert(over.key()) { return }
+        if over.z == min { tiles.tops.push(over) }
+    }
+}
+
+/// The number of the tile at a place.
+pub fn Tiles.at(tiles: Tiles, place: rhumb_tile.Place) -> Option<u64> { tiles.numbers.get_cloned(place.key()) }
+
+/// One bit for each place below that has something at or under it.
+pub fn Tiles.below(tiles: Tiles, place: rhumb_tile.Place) -> u64 {
+    let some: u64 = 0
+    for q in 0..4 { if tiles.places.contains(place.below(q).key()) { some |= 1 << q } }
+    some
+}
+
+priv fn check_layer(layer: rhumb_tile.Layer, words: rhumb_tile.Words, languages: u64) fails { Unfit } {
+    let features = layer.shapes.features.len()
+    fits(layer.extent >= 1 && layer.extent <= 65536, "the extent of a layer is not from 1 to 65,536")?
+    fits(layer.version < 1 << 53, "the version of a layer is too large")?
+    fits(layer.ids.len() == features, "a layer does not have one id for each feature")?
+    let most = rhumb_tile.MOST
+    fits(features <= most && layer.shapes.parts.len() <= most && layer.shapes.points.len() <= most, "a layer is too large")?
+    let sources: Vec<rhumb_tile.Source> = []
+    let names: Vec<u64> = []
+    for columns in layer.columns {
+        fits(!sources.contains(columns.source), "a layer lists the same part of a piece twice")?
+        sources.push(columns.source)
+        if columns.source is .Language(number) { fits(number < languages, "a property is in a language that is not there")? }
+        fits(columns.list.len() <= 4096, "a layer has more than 4,096 properties")?
+        for column in columns.list { names.push(column.name) }
+    }
+    names.sort()
+    for i in 1..names.len() {
+        if names[i - 1] == names[i] { fail Unfit { why: "a layer has the property ${words.text(names[i])} twice" } }
+    }
+}

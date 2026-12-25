@@ -35,6 +35,11 @@ priv fn check_all(folder: str, names: [str]) -> bool needs { std.sys.Fs, std.sys
         }
         good = good && found.good
         std.sys.Stdio.write_out("${padded(name)} ${found.says}\n")?
+        for whole in [false, true] {
+            let again = check_rewritten(bytes, right, whole)
+            good = good && again.good
+            std.sys.Stdio.write_out("${padded("")} ${again.says}\n")?
+        }
     }
     if names.len() == 0 { good = check_broken("$folder/broken")? && good }
     good
@@ -94,6 +99,20 @@ priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile
         if count.wrong > 0 { return Found { good: false, says: "${count.wrong} of ${count.areas} areas are filled wrong" } }
     }
     Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, and ${count.areas} areas filled right" }
+}
+
+/// Writes a sample again, and checks what comes out like the sample itself.
+priv fn check_rewritten(bytes: [u8], right: RightTiles, whole: bool) -> Found {
+    let what: str = if whole { "every zoom whole" } else { "written again" }
+    try {
+        let again = rewrite(bytes, whole)?
+        let found = check_sample(again, right)?
+        if !found.good { return Found { good: false, says: "$what: ${found.says}" } }
+        Found { good: true, says: "$what: the same, in ${again.len()} bytes instead of ${bytes.len()}" }
+    } catch {
+        rhumb_tile.Bad { why } => Found { good: false, says: "$what: refused: $why" }
+        rhumb_tile_writer.Unfit { why } => Found { good: false, says: "$what: not written: $why" }
+    }
 }
 
 /// Every broken file must be refused, and nothing else may happen.

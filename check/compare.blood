@@ -1,0 +1,120 @@
+/// Compares a tile from the reader with the right answers.
+namespace check_samples
+
+/// How many areas there are, and how many of them the triangles fill wrong.
+@derive(Copy)
+pub struct Filled {
+    pub areas: u64,
+    pub wrong: u64,
+}
+
+/// What is different first, or `.None` when nothing is. The order of layers and of properties does not matter.
+pub fn difference(words: rhumb_tile.Words, lanes: [rhumb_tile.Lane], place: rhumb_tile.Place, right: Vec<RightLayer>) -> Option<str> {
+    let count: u64 = 0
+    for lane in lanes {
+        let .Some(tile) = lane.tile(place) else { continue }
+        for layer in tile.layers {
+            count += 1
+            let name = words.text(layer.name)
+            let .Some(at) = right.find_index({ r => r.name == name }) else { return .Some("layer $name should not be there") }
+            if layer_difference(words, layer, right[at]) is .Some(why) { return .Some("layer $name: $why") }
+        }
+    }
+    if count == right.len() { .None } else { .Some("$count layers, not ${right.len()}") }
+}
+
+priv fn layer_difference(words: rhumb_tile.Words, layer: rhumb_tile.Layer, right: RightLayer) -> Option<str> {
+    if layer.extent != right.extent.to_i64() { return .Some("another extent") }
+    if layer.version != right.version { return .Some("another version") }
+    let n = layer.shapes.features.len()
+    if n != right.features.len() { return .Some("$n features, not ${right.features.len()}") }
+    for i in 0..n {
+        let feature = layer.shapes.features[i]
+        let want = view_feature(right, i)
+        if feature.kind != want.kind { return .Some("feature $i has another type") }
+        if layer.ids[i] != want.id { return .Some("feature $i has id ${layer.ids[i]}, not ${want.id}") }
+        if !same_parts(layer.shapes, feature, want.parts) { return .Some("feature $i has another shape") }
+        if !same_properties(words, layer, i, want.properties) { return .Some("feature $i has other properties") }
+    }
+    .None
+}
+
+priv fn view_feature(right: RightLayer, i: u64) -> view RightFeature { right.features[i] }
+
+priv fn same_parts(shapes: rhumb_tile.Shapes, feature: rhumb_tile.Feature, right: Vec<RightPart>) -> bool {
+    if feature.parts.len() != right.len() { return false }
+    for i in 0..right.len() {
+        let part = shapes.parts[feature.parts.start + i]
+        if part.closed != right[i].closed || !shapes.points_of(part).eq(right[i].points) { return false }
+    }
+    true
+}
+
+priv fn same_properties(words: rhumb_tile.Words, layer: rhumb_tile.Layer, row: u64, right: Vec<Property>) -> bool {
+    let count: u64 = 0
+    for columns in layer.columns {
+        for column in columns.list {
+            let value = match column.cells[row] {
+                .Nothing => continue,
+                .Text(word) => Value.Text(words.text(word).to_owned()),
+                .Number(number) => Value.Number(number),
+                .Flag(flag) => Value.Flag(flag),
+            }
+            count += 1
+            let name = words.text(column.name)
+            if !right.any({ p => p.name == name && p.value.is(value) }) { return false }
+        }
+    }
+    count == right.len()
+}
+
+/// Compares the size of the triangles of each area with what the answers say. Vector tiles do not say it: there
+/// they must be as large as the outlines less their holes.
+pub fn filled(words: rhumb_tile.Words, lanes: [rhumb_tile.Lane], place: rhumb_tile.Place, right: Vec<RightLayer>) -> Filled {
+    let count = Filled { areas: 0, wrong: 0 }
+    for lane in lanes {
+        let .Some(tile) = lane.tile(place) else { continue }
+        for layer in tile.layers {
+            let name = words.text(layer.name)
+            let .Some(at) = right.find_index({ r => r.name == name }) else { continue }
+            for i in 0..layer.shapes.features.len() {
+                if layer.shapes.features[i].kind == rhumb_tile.AREA { count.areas += 1 }
+                if !is_filled(layer.shapes, layer.shapes.features[i], right[at].features[i].fill) { count.wrong += 1 }
+            }
+        }
+    }
+    count
+}
+
+priv fn is_filled(shapes: rhumb_tile.Shapes, feature: rhumb_tile.Feature, right: Option<u64>) -> bool {
+    let found: i64 = 0
+    for t in shapes.triangles.view_of()[feature.triangles.start..feature.triangles.end] {
+        found += doubled_size([t.a, t.b, t.c]).abs()
+    }
+    found == (if right is .Some(size) { size.to_i64() } else { rings_size(shapes, feature) })
+}
+
+/// Twice the size of the outlines of an area, less that of its holes.
+priv fn rings_size(shapes: rhumb_tile.Shapes, feature: rhumb_tile.Feature) -> i64 {
+    if feature.kind != rhumb_tile.AREA { return 0 }
+    let total: i64 = 0
+    for i in feature.parts.start..feature.parts.end {
+        let part = shapes.parts[i]
+        let size = doubled_size(shapes.points_of(part)).abs()
+        match part.role {
+            .Outline => total += size,
+            .Hole => total -= size,
+            .LeftOut => {}
+        }
+    }
+    total
+}
+
+priv fn doubled_size(ring: [rhumb_tile.Point]) -> i64 {
+    let total: i64 = 0
+    for i in 0..ring.len() {
+        let next = ring[(i + 1) % ring.len()]
+        total += ring[i].x * next.y - next.x * ring[i].y
+    }
+    total
+}

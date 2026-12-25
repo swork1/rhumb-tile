@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Everything to run before finishing a change: guardrails, the samples, then Blood's checks, lints, and tests.
+# Everything to run before finishing a change: guardrails, Blood's checks, lints and tests, then the samples.
 # Usage: scripts/check.sh
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 scripts/guardrails.sh
-python3 reader/check.py
-if [ -z "$(git ls-files -co --exclude-standard '*package.blood')" ]; then
-  echo "No Blood packages yet, so there is nothing else to check."
-  exit 0
-fi
 [ -x .cache/bin/blood ] || scripts/setup-blood.sh
+# Packages pinned in package.lock are fetched on first use, as in a fresh clone.
+.cache/bin/blood pkg fetch
 for step in check lint test; do
   echo "blood $step"
   .cache/bin/blood "$step"
 done
+echo "samples"
+.cache/bin/blood build check_samples.main -o .cache/bin/check-samples
+.cache/bin/check-samples samples

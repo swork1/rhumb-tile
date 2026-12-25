@@ -1,0 +1,38 @@
+namespace check_samples
+
+const RIGHT: str = """
+    {"0-0-0": [{"name": "a", "extent": 4096, "version": 2, "features": [
+      {"type": 3, "id": "18446744073709551615", "parts": [[[0,0],[4,0],[4,4]]], "closed": [true], "fill": 16,
+       "properties": {"x": 1, "y": true, "z": "1"}}]}]}
+    """
+
+test "answers in JSON keep large ids, and tell 1 from true" {
+    let right = read_json(std.bytes.of_str(RIGHT))?
+    assert right.names == ["0-0-0"]
+    let feature = right.tiles[0][0].features[0].clone()
+    assert feature.id == 18446744073709551615
+    assert feature.fill == .Some(16)
+    assert feature.parts[0].closed && feature.parts[0].points.len() == 3
+    assert feature.properties[0].value.is(.Number(1.0))
+    assert !feature.properties[0].value.is(feature.properties[1].value)
+    assert !feature.properties[0].value.is(feature.properties[2].value)
+    assert !Value.Number(0.0).is(.Number(-0.0))
+}
+
+test "a vector tile gives its layers" {
+    // Layer "a" with one feature: id 7, k = -1, and a ring that repeats its first point instead of closing it.
+    let tile = b"\x1a\x25\x0a\x01a\x12\x14\x08\x07\x12\x02\x00\x00\x18\x03\x22\x0a\x09\x00\x00\x1a\x08\x00\x00\x08\x07\x07\x1a\x01k\x22\x02\x30\x01\x28\x80\x20\x78\x02"
+    let layers = read_vector_tile(tile)?
+    assert layers.len() == 1 && layers[0].name == "a" && layers[0].extent == 4096 && layers[0].version == 2
+    let feature = layers[0].features[0].clone()
+    assert feature.id == 7 && feature.kind == 3
+    assert feature.parts[0].closed
+    assert feature.parts[0].points == [rhumb_tile.Point { x: 0, y: 0 }, rhumb_tile.Point { x: 4, y: 0 }, rhumb_tile.Point { x: 4, y: 4 }]
+    assert feature.properties[0].name == "k" && feature.properties[0].value.is(.Number(-1.0))
+    for n in 1..tile.len() { assert (try read_vector_tile(tile[..n])).ok() is .None }
+}
+
+test "a broken map is refused" {
+    assert is_refused(b"")
+    assert is_refused(b"RHMB")
+}

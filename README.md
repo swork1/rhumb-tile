@@ -64,12 +64,13 @@ Points, names and numbers come back exactly as they went in. The spec lists [the
 | --- | --- |
 | [SPEC.md](SPEC.md) | The format, byte by byte |
 | [samples/](samples/README.md) | Maps with the right answers, and broken files that a reader must refuse |
-| [reader/](reader/) | A small Python reader that follows the spec. It is slow, and meant for checking. |
+| [reader/](reader/) | A reader that follows the spec |
+| [check/](check/) | The program that checks the reader against the samples |
 
-To read every sample and compare it with the right answers, with Python 3.10 or newer:
+To read every sample and compare it with the right answers, on Linux or WSL2:
 
 ```sh
-python reader/check.py
+scripts/check.sh
 ```
 
 ## Contributing

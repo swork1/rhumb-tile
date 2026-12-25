@@ -1,7 +1,6 @@
 # Local caches and Blood build state
 .cache/
 .tmp/
-__pycache__/
 .blood/
 *.o
 

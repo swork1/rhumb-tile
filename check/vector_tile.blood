@@ -1,0 +1,162 @@
+/// Reads Mapbox Vector Tiles, as far as it takes to compare the real samples with the tiles they were made from.
+/// Follows https://github.com/mapbox/vector-tile-spec/tree/master/2.1
+namespace check_samples
+
+/// A protobuf message, read field by field.
+priv struct Message {
+    data: [u8],
+    at: u64,
+    /// The field that was read last: its number, and what it holds: a number, or bytes `start` to `at`.
+    field: u64,
+    number: u64,
+    start: u64,
+}
+
+priv fn message(data: [u8]) -> Message { Message { data, at: 0, field: 0, number: 0, start: 0 } }
+
+priv fn Message.varint(mut m: Message) -> u64 fails { BadAnswer } {
+    let value: u64 = 0
+    for i in 0..10 {
+        if m.at == m.data.len() { fail BadAnswer { why: "a vector tile ends early" } }
+        let byte = m.data[m.at].to_u64()
+        m.at += 1
+        value |= (byte & 127) << (7 * i)
+        if byte < 128 { return value }
+    }
+    fail BadAnswer { why: "a vector tile has a number that is too long" }
+}
+
+/// Goes to the next field; `false` at the end.
+priv fn Message.next(mut m: Message) -> bool fails { BadAnswer } {
+    if m.at == m.data.len() { return false }
+    let key = m.varint()?
+    m.field = key >> 3
+    let size: u64 = 0
+    match key & 7 {
+        0 => {
+            m.number = m.varint()?
+            m.start = m.at
+            return true
+        }
+        1 => size = 8,
+        2 => size = m.varint()?,
+        5 => size = 4,
+        _ => fail BadAnswer { why: "a vector tile has a field of an unknown kind" },
+    }
+    if size > m.data.len() - m.at { fail BadAnswer { why: "a vector tile ends early" } }
+    m.start = m.at
+    m.at += size
+    true
+}
+
+priv fn Message.bytes(m: Message) -> [u8] from { m } { m.data[m.start..m.at] }
+
+priv fn Message.text(m: Message) -> str fails { BadAnswer } {
+    (try std.bytes.to_str(m.bytes())).ok() ?? fail BadAnswer { why: "a vector tile has a text that is not UTF-8" }
+}
+
+priv fn numbers(data: [u8]) -> Vec<u64> fails { BadAnswer } {
+    let found: Vec<u64> = []
+    let m = message(data)
+    while m.at < data.len() { found.push(m.varint()?) }
+    found
+}
+
+pub fn read_vector_tile(data: [u8]) -> Vec<RightLayer> fails { BadAnswer } {
+    let layers: Vec<RightLayer> = []
+    let m = message(data)
+    while m.next()? { if m.field == 3 { layers.push(read_layer(m.bytes())?) } }
+    layers
+}
+
+priv fn read_layer(data: [u8]) -> RightLayer fails { BadAnswer } {
+    let layer = RightLayer { name: "", extent: 4096, version: 1, features: [] }
+    let keys: Vec<str> = []
+    let values: Vec<Value> = []
+    // Features point to keys and values that come after them, so those are read first.
+    let first = message(data)
+    while first.next()? {
+        match first.field {
+            1 => layer.name = first.text()?,
+            3 => keys.push(first.text()?),
+            4 => values.push(read_value(first.bytes())?),
+            5 => layer.extent = first.number,
+            15 => layer.version = first.number,
+            _ => {}
+        }
+    }
+    let m = message(data)
+    while m.next()? { if m.field == 2 { layer.features.push(read_feature(m.bytes(), keys, values)?) } }
+    layer
+}
+
+priv fn read_value(data: [u8]) -> Value fails { BadAnswer } {
+    let m = message(data)
+    if !m.next()? { fail BadAnswer { why: "a vector tile has an empty value" } }
+    match m.field {
+        1 => .Text(m.text()?),
+        2 => .Number(std.f32.from_bits(rhumb_tile.little_endian(m.bytes(), 0, 4).to_u32()).to_f64()),
+        3 => .Number(std.f64.from_bits(rhumb_tile.little_endian(m.bytes(), 0, 8))),
+        4 => .Number(m.number.to_i64().to_f64()),
+        5 => .Number(m.number.to_f64()),
+        6 => .Number(rhumb_tile.zigzag(m.number).to_f64()),
+        _ => .Flag(m.number != 0),
+    }
+}
+
+priv fn read_feature(data: [u8], keys: Vec<str>, values: Vec<Value>) -> RightFeature fails { BadAnswer } {
+    let feature = RightFeature { kind: 0, id: 0, parts: [], fill: .None, properties: [] }
+    let geometry: Vec<u64> = []
+    let m = message(data)
+    while m.next()? {
+        match m.field {
+            1 => feature.id = m.number,
+            2 => {
+                let tags = numbers(m.bytes())?
+                for i in 0..tags.len() / 2 {
+                    let key = tags[2 * i]
+                    let value = tags[2 * i + 1]
+                    if key >= keys.len() || value >= values.len() { fail BadAnswer { why: "a vector tile has a bad tag" } }
+                    feature.properties.push(Property { name: keys[key].clone(), value: values[value].clone() })
+                }
+            }
+            3 => feature.kind = m.number,
+            4 => geometry = numbers(m.bytes())?,
+            _ => {}
+        }
+    }
+    feature.parts = read_parts(feature.kind, geometry)?
+    feature
+}
+
+priv fn read_parts(kind: u64, geometry: Vec<u64>) -> Vec<RightPart> fails { BadAnswer } {
+    let parts: Vec<RightPart> = []
+    let here = rhumb_tile.Point { x: 0, y: 0 }
+    let at: u64 = 0
+    while at < geometry.len() {
+        let command = geometry[at] & 7
+        let count = geometry[at] >> 3
+        at += 1
+        if command != 1 && parts.len() == 0 { fail BadAnswer { why: "a vector tile starts a shape in the middle" } }
+        if command == 7 {
+            parts[parts.len() - 1].closed = true
+            continue
+        }
+        if 2 * count > geometry.len() - at { fail BadAnswer { why: "a vector tile ends early" } }
+        for _ in 0..count {
+            here = rhumb_tile.Point { x: here.x + rhumb_tile.zigzag(geometry[at]), y: here.y + rhumb_tile.zigzag(geometry[at + 1]) }
+            at += 2
+            if command == 1 { parts.push(RightPart { points: [], closed: false }) }
+            parts[parts.len() - 1].points.push(here)
+        }
+    }
+    // Some writers repeat the first point of a ring instead of closing it.
+    for part in mut parts {
+        let n = part.points.len()
+        if kind == rhumb_tile.AREA && !part.closed && n > 1 && part.points[0] == part.points[n - 1] {
+            part.points.truncate(n - 1)
+            part.closed = true
+        }
+    }
+    parts
+}

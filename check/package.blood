@@ -1,0 +1,10 @@
+/// `check-samples`: compares what the reader makes of every sample with the right answers. `scripts/check.sh` runs it.
+Package {
+    name: "check-samples"
+    entry: "check_samples.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "rhumb-tile", caps: [] }
+        Dep { name: "zip", source: .Blood, caps: [] }
+    ]
+}

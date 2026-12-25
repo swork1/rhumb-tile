@@ -1,0 +1,35 @@
+namespace rhumb_tile
+
+/// One area: a triangle.
+fn triangle(closed: bool) -> Shapes {
+    let shapes = Shapes.new()
+    shapes.points = [Point { x: 0, y: 0 }, Point { x: 30, y: 0 }, Point { x: 30, y: 40 }]
+    shapes.parts.push(Part { points: Run { start: 0, end: 3 }, closed, role: .Outline })
+    shapes.features.push(Feature { kind: AREA, parts: Run { start: 0, end: 1 }, triangles: Run { start: 0, end: 0 }, parent: .None })
+    shapes
+}
+
+test "a closed shape is as long as all its sides" {
+    let ring = triangle(true).reaches(4096)[0]
+    assert ring.length == 120.0 && !ring.cut
+    let line = triangle(false).reaches(40)[0]
+    assert line.length == 70.0 && line.cut
+}
+
+test "a round has one more point at each end, and a ring two at its end" {
+    let ring = triangle(true)
+    let xs: Vec<i64> = []
+    for i in 0..ring.round_len(0) { xs.push(ring.round_point(0, i).y * 100 + ring.round_point(0, i).x) }
+    assert xs == [4030, 0, 30, 4030, 0, 30]
+    let line = triangle(false)
+    xs = []
+    for i in 0..line.round_len(0) { xs.push(line.round_point(0, i).y * 100 + line.round_point(0, i).x) }
+    assert xs == [0, 0, 30, 4030, 4030]
+}
+
+test "parts above are kept when they reach into the tile below" {
+    let shapes = triangle(true)
+    assert AboveParts.from_layer(shapes, 4096, 0, 0).points[2] == Point { x: 60, y: 80 }
+    assert AboveParts.from_layer(shapes, 4096, 1, 0).parts.len() == 0
+    assert AboveParts.from_layer(shapes, 500, 1, 0).points[0] == Point { x: -500, y: 0 }
+}

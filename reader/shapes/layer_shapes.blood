@@ -1,0 +1,128 @@
+/// Reads the shapes of one layer (section 7 of the spec).
+namespace rhumb_tile
+
+/// What a tile says about a layer before its shapes.
+@derive(Copy)
+pub struct Head {
+    pub name: u64,
+    pub extent: i64,
+    pub version: u64,
+    pub has_properties: bool,
+    pub open_rings: bool,
+    pub wide: bool,
+    pub repeats: bool,
+    pub grows: bool,
+    pub start_mode: u64,
+    pub features: u64,
+    pub points: u64,
+    pub parts: u64,
+    pub triangles: u64,
+    /// The lowest x and y; only for start mode 2 and 3.
+    pub lowest: Point,
+}
+
+/// Where a point was sent before: a part, and an index in its round (see [[Shapes.round_point]]).
+@derive(Copy)
+pub struct Sent {
+    pub part: u64,
+    pub index: u64,
+}
+
+pub struct ShapeReader {
+    pub head: Head,
+    pub out: Shapes,
+    pub kind: u64,
+    length_class: u64,
+    pub start_class: u64,
+    pub path: u64,
+    /// Where the last part ended, and where it began.
+    pub at: Point,
+    pub start: Point,
+    pub sent: std.BTreeMap<u64, Sent>,
+    /// The parts of the layer above that reach into this tile.
+    pub above: AboveParts,
+    pub last_followed: i64,
+    followed: u64,
+    /// The feature above that this feature goes on from.
+    pub parent: Option<u64>,
+    /// How many triangles the fold marks stand for so far, left-out ones too.
+    pub folded: u64,
+}
+
+/// Points of `above` are those of the layer above, when this layer grows.
+pub fn read_shapes(mut s: Stream, head: Head, move above: AboveParts) -> Shapes fails { Bad } {
+    let origin = Point { x: 0, y: 0 }
+    let r = ShapeReader {
+        head, out: Shapes.new(), kind: 0, length_class: 0, start_class: 9, path: 0, at: origin, start: origin,
+        sent: std.BTreeMap.new(), above, last_followed: -1, followed: 0, parent: .None, folded: 0,
+    }
+    for _ in 0..head.features { r.feature(mut s)? }
+    let same = r.out.points.len() == head.points && r.out.parts.len() == head.parts && r.folded == head.triangles
+    need(same, "counts do not match")?
+    r.out
+}
+
+priv struct PartHead {
+    closed: bool = false,
+    role: Role = Role.Outline,
+    length: u64 = 0,
+}
+
+priv fn ShapeReader.feature(mut r: ShapeReader, mut s: Stream) fails { Bad } {
+    r.kind = s.pick(r.kind, 3)?
+    let heads = r.part_heads(mut s)?
+    let parts = Run { start: r.out.parts.len(), end: r.out.parts.len() + heads.len() }
+    r.parent = .None
+    for part in heads {
+        let start = r.out.points.len()
+        if part.length > 0 { r.part(mut s, part.length, part.closed)? }
+        r.out.parts.push(Part { points: Run { start, end: r.out.points.len() }, closed: part.closed, role: part.role })
+    }
+    let start = r.out.triangles.len()
+    if r.kind == AREA { r.fold_area(mut s, parts)? }
+    let triangles = Run { start, end: r.out.triangles.len() }
+    r.out.features.push(Feature { kind: r.kind, parts, triangles, parent: r.parent })
+}
+
+/// The roles of all parts of a feature, then their lengths.
+priv fn ShapeReader.part_heads(mut r: ShapeReader, mut s: Stream) -> Vec<PartHead> fails { Bad } {
+    let count = s.num(4 + r.kind)?
+    need(count <= r.head.parts - r.out.parts.len(), "too many parts")?
+    let heads: Vec<PartHead> = []
+    let role: u64 = 0
+    for _ in 0..count {
+        let part = PartHead { closed: r.kind == AREA }
+        if r.kind == AREA {
+            role = s.pick(24 + role, 2)?
+            part.role = if role == 0 { .Outline } else if role == 1 { .Hole } else { .LeftOut }
+            if r.head.open_rings { part.closed = s.pick(27, 1)? == 0 }
+        }
+        heads.push(part)
+    }
+    let points = r.out.points.len()
+    for part in mut heads {
+        part.length = s.num(8 + r.kind * 4 + r.length_class)?
+        r.length_class = std.num.min(3, bits(part.length) / 2)
+        need(part.length <= r.head.points - points, "too many points")?
+        points += part.length
+    }
+    heads
+}
+
+/// Reads the points of a part that has any.
+priv fn ShapeReader.part(mut r: ShapeReader, mut s: Stream, length: u64, closed: bool) fails { Bad } {
+    let first = r.out.points.len()
+    if r.head.grows { r.followed = s.pick(784 + r.kind * 2 + r.followed, 1)? }
+    if r.followed == 1 {
+        r.follow(mut s, length)?
+        if r.head.start_mode == 1 { r.start = r.out.points[first] }
+    } else {
+        r.own_points(mut s, length)?
+    }
+    if r.head.repeats && r.kind > POINT {
+        for i in 0..length {
+            r.sent.insert(r.out.points[first + i].key(), Sent { part: r.out.parts.len(), index: i + 1 })
+        }
+    }
+    r.at = r.out.points[first + length - 1]
+}

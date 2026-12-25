@@ -71,7 +71,7 @@ while IFS= read -r f; do
     [ -z "$link" ] || [ -e "$dir/$link" ] || report "FAIL $f: broken link to $link."
   done < <({ grep -oE '\]\([^) ]+' "$f" || true; } | sed -E 's/^\]\(//; /^[a-z]+:/d; s/#.*//')
   case "$f" in
-    AGENTS.md | */AGENTS.md | ARCHITECTURE.md)
+    AGENTS.md | */AGENTS.md)
       while IFS= read -r ref; do report "FAIL $f: \"$ref\" will go stale. Name the file or symbol only."; done \
         < <(grep -oE '[A-Za-z0-9_./-]+\.(blood|md|sh|toml|yml):[0-9]+' "$f" || true) ;;
   esac

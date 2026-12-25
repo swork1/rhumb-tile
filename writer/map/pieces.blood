@@ -30,15 +30,7 @@ pub fn pieces_at(about: rhumb_tile.Description, place: rhumb_tile.Place) -> Vec<
 /// Gathers a place and, in a growth piece, all places below it in its band.
 pub fn PieceStreams.gather(about: rhumb_tile.Description, words: rhumb_tile.Words, tiles: Tiles, piece: rhumb_tile.Piece) -> PieceStreams fails { Unfit } {
     let last = rhumb_tile.last_zoom(about, piece)
-    let places: Vec<rhumb_tile.Place> = [piece.place]
-    let at: u64 = 0
-    while at < places.len() {
-        let place = places[at]
-        at += 1
-        if place.z == last { continue }
-        let some = tiles.below(place)
-        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
-    }
+    let places = tiles.places_from([piece.place], last)
     let numbers: Vec<Option<u64>> = []
     for place in places { numbers.push(tiles.at(place)) }
     let languages = languages_in(tiles, numbers)

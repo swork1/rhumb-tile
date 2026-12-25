@@ -2,8 +2,8 @@
 namespace rhumb_tile
 
 /// Coordinates never go beyond this, and without the *wide* flag not beyond the second one.
-const FAR: i64 = 1 << 24
-const NEAR: i64 = 32767
+pub const FAR: i64 = 1 << 24
+pub const NEAR: i64 = 32767
 
 /// A number of its own for each point that [[ShapeReader.push]] lets through.
 pub fn Point.key(p: Point) -> u64 { (p.x + FAR).to_u64() << 32 | (p.y + FAR).to_u64() }
@@ -43,12 +43,12 @@ priv fn ShapeReader.first_point(mut r: ShapeReader, mut s: Stream) -> Point fail
 }
 
 /// A walk along the round of a part that was sent before.
-priv struct Repeat {
-    part: u64,
-    index: u64,
-    back: bool,
+pub struct Repeat {
+    pub part: u64,
+    pub index: u64,
+    pub back: bool,
     /// How many points came from it so far; 0 when nothing is repeated.
-    run: u64,
+    pub run: u64,
 }
 
 pub fn ShapeReader.own_points(mut r: ShapeReader, mut s: Stream, length: u64) fails { Bad } {
@@ -81,7 +81,7 @@ priv fn ShapeReader.repeated(r: ShapeReader, mut s: Stream, mut repeat: Repeat, 
     if !r.head.repeats || r.kind == POINT || r.kind == 0 { return .None }
     let stopped: u64 = 0
     if repeat.run > 0 {
-        if s.pick(34 + std.num.min(3, repeat.run - 1), 1)? == 1 { return .Some(r.step(mut repeat)) }
+        if s.pick(34 + std.num.min(3, repeat.run - 1), 1)? == 1 { return .Some(repeat.step(r.out)) }
         repeat.run = 0
         stopped = 1
     }
@@ -89,14 +89,15 @@ priv fn ShapeReader.repeated(r: ShapeReader, mut s: Stream, mut repeat: Repeat, 
     let way = s.pick(38 + stopped, 2)?
     if way == 0 { return .None }
     repeat = Repeat { part: sent.part, index: sent.index, back: way == 1, run: 0 }
-    .Some(r.step(mut repeat))
+    .Some(repeat.step(r.out))
 }
 
-priv fn ShapeReader.step(r: ShapeReader, mut repeat: Repeat) -> Point {
+/// Takes one step along the round, and gives the point there.
+pub fn Repeat.step(mut repeat: Repeat, shapes: Shapes) -> Point {
     if repeat.back { repeat.index -= 1 } else { repeat.index += 1 }
-    let ends = repeat.index == 0 || repeat.index == r.out.round_len(repeat.part) - 1
+    let ends = repeat.index == 0 || repeat.index == shapes.round_len(repeat.part) - 1
     repeat.run = if ends { 0 } else { repeat.run + 1 }
-    r.out.round_point(repeat.part, repeat.index)
+    shapes.round_point(repeat.part, repeat.index)
 }
 
 /// Which way a move went. The next one is turned with it, so that "straight on" looks alike in every direction.

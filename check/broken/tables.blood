@@ -34,8 +34,7 @@ priv fn packed(raw: Vec<u8>, length: u64) -> Vec<u8> { joined([varints([length])
 pub fn BrokenFiles.add_tables(mut files: BrokenFiles, good: FileParts) fails { rhumb_tile.Bad } {
     let b = rhumb_tile.Bytes.new(good.parts[TABLES])
     let size = b.varint()?
-    let options = std.compress.deflate.Options { max_out: size, max_blocks: 100 }
-    let raw = (try std.compress.deflate.inflate(b.take(b.left())?, options)).ok() ?? fail rhumb_tile.Bad { why: "tables do not unpack" }
+    let raw = rhumb_tile.unpack(b.take(b.left())?, size)?
     let whole = good.parts[TABLES].clone()
     files.add("tables-missing", "ends early", good.with(TABLES, []))
     for (name, why, bytes) in [

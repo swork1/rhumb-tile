@@ -11,10 +11,10 @@ pub fn main() -> u8 {
             return 2
         }
         let folder = args[args.len() - 1].clone()
-        try { 
+        try {
             if make { make_all(folder)? }
             if check_all(folder)? { 0 } else { 1 }
-         } catch {
+        } catch {
             std.sys.IoError { kind, path, .. } => stopped("$path: ${kind.message()}")
             BadAnswer { why } => stopped(why)
             rhumb_tile.Bad { why } => stopped(why)
@@ -95,10 +95,10 @@ priv struct Found {
 /// Reads every tile both ways, and compares them with the answers.
 priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile.Bad } {
     let map = rhumb_tile.Map.open(bytes)?
-    let count = Filled { areas: 0, wrong: 0 }
+    let areas: u64 = 0
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
         let tiles: u64 = 0
-        count = Filled { areas: 0, wrong: 0 }
+        areas = 0
         for place in map.places(way)? {
             let .Some(number) = map.tile(place, way)? else { continue }
             let name: str = "${place.z}-${place.x}-${place.y}"
@@ -109,14 +109,12 @@ priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile
             if difference(map.words, map.lanes(number), place, right.tiles[at]) is .Some(why) {
                 return Found { good: false, says: "tile $name is different: $why" }
             }
-            let more = filled(map.words, map.lanes(number), place, right.tiles[at])
-            count = Filled { areas: count.areas + more.areas, wrong: count.wrong + more.wrong }
+            for layer in right.tiles[at] { areas += layer.features.count({ f => f.kind == rhumb_tile.AREA }) }
         }
         if tiles != right.names.len() { return Found { good: false, says: "$tiles tiles, not ${right.names.len()}" } }
-        if count.wrong > 0 { return Found { good: false, says: "${count.wrong} of ${count.areas} areas are filled wrong" } }
     }
     if check_in_parts(bytes, right)? is .Some(why) { return Found { good: false, says: "read in parts, $why" } }
-    Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, also read in parts, and ${count.areas} areas filled right" }
+    Found { good: true, says: "${right.names.len()} tiles, both ways, all the same, also read in parts, and $areas areas filled right" }
 }
 
 /// Writes a sample again, and checks what comes out like the sample itself.

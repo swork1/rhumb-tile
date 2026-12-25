@@ -12,7 +12,7 @@ pub struct ColumnsAbove {
 }
 
 struct ColumnWriter {
-    recent: Vec<Vec<TextRef>>,
+    recent: Vec<Vec<rhumb_tile.TextRef>>,
     last_lent: i64,
 }
 

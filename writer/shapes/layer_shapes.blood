@@ -1,9 +1,6 @@
 /// Writes the shapes of one layer (section 7 of the spec).
 namespace rhumb_tile_writer
 
-/// Coordinates never go beyond this, and without the *wide* flag not beyond the second one.
-const FAR: i64 = 1 << 24
-const NEAR: i64 = 32767
 /// Repeating points takes a reader a little more work, so it must save at least this share.
 const REPEATS_PAY: f64 = 1.015
 
@@ -60,12 +57,12 @@ priv fn head_of(shapes: rhumb_tile.Shapes, extent: i64) -> rhumb_tile.Head fails
     }
     let farthest: i64 = 0
     for p in shapes.points {
-        fits(-FAR <= p.x && p.x <= FAR && -FAR <= p.y && p.y <= FAR, "a point is too far away")?
+        fits(-rhumb_tile.FAR <= p.x && p.x <= rhumb_tile.FAR && -rhumb_tile.FAR <= p.y && p.y <= rhumb_tile.FAR, "a point is too far away")?
         farthest = std.num.max(farthest, std.num.max(p.x.abs(), p.y.abs()))
     }
     if lowest.x == std.i64.MAX { lowest = rhumb_tile.Point { x: 0, y: 0 } }
     rhumb_tile.Head {
-        name: 0, extent, version: 0, has_properties: false, open_rings, wide: farthest > NEAR, repeats: false,
+        name: 0, extent, version: 0, has_properties: false, open_rings, wide: farthest > rhumb_tile.NEAR, repeats: false,
         grows: false, start_mode: best_start_mode(shapes, lowest)?, features: shapes.features.len(),
         points: shapes.points.len(), parts: shapes.parts.len(), triangles: 0, lowest,
     }

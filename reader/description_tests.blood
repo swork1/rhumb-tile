@@ -1,0 +1,30 @@
+namespace rhumb_tile
+
+fn is_refused(text: str) -> bool { (try Description.read(std.bytes.of_str(text))).ok() is .None }
+
+test "bands end at landing zooms and at the last zoom" {
+    let about = Description.read(b"{\"min\":0,\"max\":6,\"landing\":[0,1,2,4],\"splits\":[3],\"lanes\":2,\"fresh\":[1]}")?
+    assert about.band(1) == Band { first: 1, last: 1 }
+    assert about.band(3) == Band { first: 3, last: 4 }
+    assert about.band(6) == Band { first: 5, last: 6 }
+    assert !about.grows_at(1)
+    assert about.grows_at(2) && about.grows_at(3) && !about.grows_at(4) && about.grows_at(5)
+    assert !about.grows_at(7)
+    assert about.deepest == 5
+}
+
+test "a description must keep the rules" {
+    assert !is_refused("{\"min\":1,\"max\":2,\"landing\":[1],\"splits\":[],\"lanes\":1,\"languages\":[\"de\",\"zh-Hant\"],\"tables\":\"a_1\",\"more\":null}")
+    assert is_refused("[]")
+    assert is_refused("{\"min\":1,\"max\":0,\"landing\":[1],\"splits\":[],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":25,\"landing\":[0],\"splits\":[],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":2.0,\"landing\":[0],\"splits\":[],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[1],\"splits\":[],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0,0],\"splits\":[],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[0],\"lanes\":1}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":17}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0,2],\"splits\":[],\"lanes\":1,\"fresh\":[2]}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"languages\":[\"de\",\"de\"]}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"languages\":[\"\"]}")
+    assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"tables\":\"a/b\"}")
+}

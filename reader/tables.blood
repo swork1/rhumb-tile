@@ -1,0 +1,68 @@
+/// The odds that a map's streams are packed with (section 2 of the spec).
+namespace rhumb_tile
+
+const SHAPE_CONTEXTS: u64 = 1180
+const PROPERTY_CONTEXTS: u64 = 295
+/// The odds of a table add up to this, so each table has this many slots.
+pub const SLOTS: u64 = 2048
+const TABLES_MOST: u64 = 1 << 20
+
+/// Tables of one kind, one after another. A slot holds its symbol (8 bits), the odds of that symbol
+/// (12 bits), and how far into the symbol's slots it is.
+pub struct Tables {
+    pub shapes: Vec<u32>,
+    pub properties: Vec<u32>,
+    /// For each context, the table it uses.
+    pub shape_uses: Vec<u8>,
+    pub drawing_uses: Vec<u8>,
+    pub other_uses: Vec<u8>,
+}
+
+pub fn Tables.read(data: [u8]) -> Tables fails { Bad } {
+    let packed = Bytes.new(data)
+    let size = packed.varint()?
+    need(size <= TABLES_MOST, "tables too long")?
+    let plain = unpack(packed.take(packed.left())?, size)?
+    let b = Bytes.new(plain)
+    let shapes = read_slots(mut b)?
+    let shape_uses = read_uses(mut b, SHAPE_CONTEXTS, shapes)?
+    let properties = read_slots(mut b)?
+    let drawing_uses = read_uses(mut b, PROPERTY_CONTEXTS, properties)?
+    let other_uses = read_uses(mut b, PROPERTY_CONTEXTS, properties)?
+    need(b.left() == 0, "tables go on")?
+    Tables { shapes, properties, shape_uses, drawing_uses, other_uses }
+}
+
+priv fn read_slots(mut b: Bytes) -> Vec<u32> fails { Bad } {
+    let count = b.u8()?
+    need(count > 0, "no tables")?
+    let slots: Vec<u32> = []
+    for t in 0..count {
+        for symbol in 0..256 {
+            let odds = b.varint()?
+            need(odds <= (t + 1) * SLOTS - slots.len(), "odds do not add up")?
+            for i in 0..odds { slots.push((symbol | odds << 8 | i << 20).to_u32()) }
+        }
+        need(slots.len() == (t + 1) * SLOTS, "odds do not add up")?
+    }
+    slots
+}
+
+priv fn read_uses(mut b: Bytes, contexts: u64, slots: Vec<u32>) -> Vec<u8> fails { Bad } {
+    let uses: Vec<u8> = []
+    uses.push_bytes(b.take(contexts)?)
+    for table in uses { need(table.to_u64() * SLOTS < slots.len(), "a context uses no such table")? }
+    uses
+}
+
+/// Raw DEFLATE that must give exactly `size` bytes and end where `data` ends.
+pub fn unpack(data: [u8], size: u64) -> Vec<u8> fails { Bad } {
+    // Every block takes at least 3 bits, so this many blocks can never be in the way.
+    let options = std.compress.deflate.Options { max_out: size, max_blocks: data.len() * 8 + 1 }
+    let out = try { std.compress.deflate.inflate_consumed(data, options, std.compress.deflate.WINDOW)? } catch {
+        e => fail Bad { why: "does not unpack: $e" }
+    }
+    need(out.consumed == data.len(), "packed bytes do not end well")?
+    need(out.bytes.len() == size, "unpacks to another length")?
+    out.bytes
+}

@@ -1,0 +1,117 @@
+/// The description of a map, and what follows from it: bands, and where pieces begin (section 2 of the spec).
+namespace rhumb_tile
+
+pub const ZOOM_MOST: u64 = 24
+const LANES_MOST: u64 = 16
+const LANGUAGES_MOST: u64 = 256
+
+/// The first and last zoom of a run of zooms that share their growth pieces.
+@derive(Copy, Eq, Show)
+pub struct Band {
+    pub first: u64,
+    pub last: u64,
+}
+
+pub struct Description {
+    pub min: u64,
+    pub max: u64,
+    pub lanes: u64,
+    pub landing: Vec<u64>,
+    pub splits: Vec<u64>,
+    /// Landing zooms without a growth piece.
+    pub fresh: Vec<u64>,
+    pub languages: Vec<str>,
+    /// The bands, one for each zoom after `min`.
+    bands: Vec<Band>,
+    /// The last zoom where any piece begins.
+    pub deepest: u64,
+}
+
+pub fn Description.read(text: [u8]) -> Description fails { Bad } {
+    let info = (try std.json.Value.parse_bytes(text)).ok() ?? .Null
+    need(info is .Object { .. }, "description is not a JSON object")?
+    let min = whole(info.get_view("min"), 0, ZOOM_MOST) ?? fail Bad { why: "bad zooms" }
+    let max = whole(info.get_view("max"), min, ZOOM_MOST) ?? fail Bad { why: "bad zooms" }
+    let lanes = whole(info.get_view("lanes"), 1, LANES_MOST) ?? fail Bad { why: "bad number of lanes" }
+    let landing = rising(info.get_view("landing"), min, max) ?? fail Bad { why: "bad landing zooms" }
+    need(landing.contains(min), "bad landing zooms")?
+    let splits = rising(info.get_view("splits"), min + 1, max) ?? fail Bad { why: "bad splits" }
+    let fresh: Vec<u64> = []
+    if info.get_view("fresh") is .Some(given) {
+        fresh = rising(.Some(given), min + 1, max) ?? fail Bad { why: "bad fresh zooms" }
+    }
+    for z in fresh {
+        need(landing.contains(z) && landing.contains(z - 1), "a fresh zoom must stand between landing zooms")?
+    }
+    if info.get_view("tables") is .Some(id) { need(is_name(id, 64), "bad tables id")? }
+    let languages = read_languages(info.get_view("languages"))?
+    let bands = bands_between(min, max, landing)
+    let deepest = min
+    for z in landing { deepest = std.num.max(deepest, z) }
+    for band in bands { deepest = std.num.max(deepest, band.first) }
+    Description { min, max, lanes, landing, splits, fresh, languages, bands, deepest }
+}
+
+/// The band of a zoom after `min`.
+pub fn Description.band(d: Description, z: u64) -> Band { d.bands[z - d.min - 1] }
+
+/// Whether growth pieces begin at this zoom.
+pub fn Description.grows_at(d: Description, z: u64) -> bool {
+    z > d.min && z <= d.max && d.band(z).first == z && !d.fresh.contains(z)
+}
+
+priv fn bands_between(min: u64, max: u64, landing: Vec<u64>) -> Vec<Band> {
+    let bands: Vec<Band> = []
+    let first = min + 1
+    for z in min + 1..max + 1 {
+        if !landing.contains(z) && z < max { continue }
+        for _ in first..z + 1 { bands.push(Band { first, last: z }) }
+        first = z + 1
+    }
+    bands
+}
+
+priv fn whole(v: Option<view std.json.Value>, low: u64, high: u64) -> Option<u64> {
+    let .Some(given) = v else { return .None }
+    let .Some(n) = given.as_u64() else { return .None }
+    if low <= n && n <= high { .Some(n) } else { .None }
+}
+
+/// A list of whole numbers, each above the one before.
+priv fn rising(v: Option<view std.json.Value>, low: u64, high: u64) -> Option<Vec<u64>> {
+    let .Some(given) = v else { return .None }
+    let .List { items } = given else { return .None }
+    let found: Vec<u64> = []
+    let least = low
+    for item in items.view_of() {
+        let .Some(n) = whole(.Some(item), least, high) else { return .None }
+        found.push(n)
+        least = n + 1
+    }
+    .Some(found)
+}
+
+priv fn read_languages(v: Option<view std.json.Value>) -> Vec<str> fails { Bad } {
+    let found: Vec<str> = []
+    let .Some(given) = v else { return found }
+    let .List { items } = given else { fail Bad { why: "bad languages" } }
+    need(items.len() <= LANGUAGES_MOST, "bad languages")?
+    for item in items.view_of() {
+        need(is_name(item, 35), "bad languages")?
+        let .Str { value } = item else { fail Bad { why: "bad languages" } }
+        need(!found.contains(value), "a language named twice")?
+        found.push(value.clone())
+    }
+    found
+}
+
+/// Whether this is a text of 1 to `most` letters, digits, `-` and `_`.
+priv fn is_name(v: std.json.Value, most: u64) -> bool {
+    let .Str { value } = v else { return false }
+    if value.len() == 0 || value.len() > most { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false }
+    }
+    true
+}

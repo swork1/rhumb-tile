@@ -1,0 +1,68 @@
+namespace rhumb_tile
+
+/// `samples/tiny.rhumb`, which appendix B of the spec takes apart byte by byte.
+const TINY: str = """
+    52484d420c620000003f000000080000000000000000000000000000000080504000000000000035407b226e616d65223a22
+    4f6e6520747261696c222c226d696e223a302c226d6178223a302c226c616e64696e67223a5b305d2c2273706c697473223a
+    5b5d2c226c616e6573223a312c226d65616e223a7b2261223a5b36365d2c2267223a5b305d7d7df81163fccfd8c004820c20
+    00a530d82403ac9a293291c6809161148c8251300a0663e1f484ed15d356c6e8ad8cd1785445d3d54dd174b671b4801e0554
+    040000000100004215001b1a0100060003000d000106747261696c7380200253ca4bcc4d55d25172ca294d55f049cc06b1b3
+    7395748cf44c01bcca0004faf0fe8b0100283466bb2be5d0a001d2be266b0000000400000004002cc00200583cd302
+    """
+
+/// The bytes of the small map.
+fn tiny() -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let half: Option<u64> = .None
+    for i in 0..TINY.len() {
+        let c = TINY.byte(i)
+        if c == '\n' || c == ' ' { continue }
+        let digit = if c <= '9' { (c - '0').to_u64() } else { (c - 'a').to_u64() + 10 }
+        if half is .Some(high) {
+            bytes.push((high * 16 + digit).to_u8())
+            half = .None
+        } else {
+            half = .Some(digit)
+        }
+    }
+    bytes
+}
+
+fn opens(bytes: [u8]) -> bool {
+    try {
+        let _ = MapFile.open(bytes)?
+        true
+    } catch { Bad { .. } => false }
+}
+
+test "a map file says where its pieces are" {
+    let bytes = tiny()
+    assert bytes.len() == 297
+    let file = MapFile.open(bytes)?
+    assert file.tops == [Place { z: 0, x: 0, y: 0 }]
+    let at = file.find(Piece { place: file.tops[0], grows: false })? ?? fail Bad { why: "no piece" }
+    assert at.drawing == Range { start: 210, end: 276 }
+    assert at.other == Range { start: 276, end: 297 }
+    assert file.find(Piece { place: Place { z: 1, x: 0, y: 0 }, grows: false })? is .None
+}
+
+test "a map file that is cut off is refused" {
+    let bytes = tiny()
+    for n in 0..bytes.len() { assert !opens(bytes.view_of()[..n]) }
+}
+
+test "a map file with bytes at the end is refused, unless it has languages" {
+    let bytes = tiny()
+    bytes.push(0)
+    assert !opens(bytes)
+}
+
+test "tables must add up and end where they say" {
+    let bytes = tiny()
+    let packed: Vec<u8> = bytes.slice(139, 202)
+    let tables = Tables.read(packed)?
+    assert tables.shapes.len() % SLOTS == 0 && tables.properties.len() % SLOTS == 0
+    assert (try Tables.read(packed.view_of()[..62])).ok() is .None
+    packed.push(0)
+    assert (try Tables.read(packed)).ok() is .None
+}

@@ -1,0 +1,76 @@
+/// Bytes read from front to back, with every length checked (section 1 of the spec).
+namespace rhumb_tile
+
+/// The file breaks a rule of the spec.
+@derive(Eq, Show)
+pub struct Bad {
+    pub why: str,
+}
+
+pub fn need(ok: bool, why: str) fails { Bad } {
+    if !ok { fail Bad { why: why.clone() } }
+}
+
+@derive(Copy)
+pub struct Bytes {
+    data: [u8],
+    at: u64,
+}
+
+pub fn Bytes.new(data: [u8]) -> Bytes { Bytes { data, at: 0 } }
+
+pub fn Bytes.left(b: Bytes) -> u64 { b.data.len() - b.at }
+
+pub fn Bytes.u8(mut b: Bytes) -> u64 fails { Bad } {
+    need(b.left() > 0, "ends early")?
+    b.at += 1
+    b.data[b.at - 1].to_u64()
+}
+
+pub fn Bytes.u32(mut b: Bytes) -> u64 fails { Bad } {
+    need(b.left() >= 4, "ends early")?
+    b.at += 4
+    little_endian(b.data, b.at - 4, 4)
+}
+
+/// A number below 2^53, in at most 8 bytes.
+pub fn Bytes.varint(mut b: Bytes) -> u64 fails { Bad } {
+    let value: u64 = 0
+    for i in 0..8 {
+        let byte = b.u8()?
+        value |= (byte & 127) << (7 * i)
+        if byte < 128 {
+            need(value < 1 << 53, "number too large")?
+            return value
+        }
+    }
+    fail Bad { why: "number too long" }
+}
+
+/// Goes past `n` bytes, and says where they are.
+pub fn Bytes.skip(mut b: Bytes, n: u64) -> Range fails { Bad } {
+    need(n <= b.left(), "ends early")?
+    b.at += n
+    Range { start: b.at - n, end: b.at }
+}
+
+pub fn Bytes.take(mut b: Bytes, n: u64) -> [u8] fails { Bad } {
+    need(n <= b.left(), "ends early")?
+    b.at += n
+    b.data[b.at - n..b.at]
+}
+
+/// `count` bytes from `at` as one number, lowest byte first. They must be there.
+pub fn little_endian(data: [u8], at: u64, count: u64) -> u64 {
+    let value: u64 = 0
+    for i in 0..count { value |= data[at + i].to_u64() << (8 * i) }
+    value
+}
+
+/// How many bits a number needs; 0 for 0.
+pub fn bits(v: u64) -> u64 { 64 - v.leading_zeros() }
+
+/// 0, -1, 1, -2, 2, ... for 0, 1, 2, 3, 4, ...
+pub fn zigzag(u: u64) -> i64 {
+    if u & 1 == 1 { - (u / 2).to_i64() - 1 } else { (u / 2).to_i64() }
+}

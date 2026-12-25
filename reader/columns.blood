@@ -224,7 +224,7 @@ priv fn ColumnReader.exact(mut r: ColumnReader, mut s: Stream, mut cells: Vec<Ce
         if along {
             let reach = r.reaches[row]
             guess = (reach.length * factor).to_bits()
-            context = std.num.min(9, bits(reach.length.to_u64()) / 2) + (if reach.cut { 10 } else { 0 })
+            context = reach.context()
         }
         let step = s.sym(180 + context)?
         let n = (step + 1) / 2

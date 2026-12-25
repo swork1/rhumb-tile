@@ -1,0 +1,61 @@
+/// Columns whose values are texts of the tile, or of the tile above (styles 0 to 6 in section 8 of the spec).
+namespace rhumb_tile_writer
+
+/// How many texts of its own column a row can point back to.
+const OWN: u64 = 230
+const RECENT: u64 = 15
+
+/// A text, known by where it is from and its number there.
+@derive(Copy, Eq, Hash)
+struct TextRef {
+    lent: bool,
+    at: u64,
+}
+
+pub fn ColumnWriter.words(
+    mut w: ColumnWriter, mut out: Symbols, mut texts: NewTexts, above: ColumnsAbove, style: u64, cells: Vec<rhumb_tile.Cell>, rows: Vec<u64>,
+) fails { Unfit } {
+    let own: Map<TextRef, u64> = Map.new()
+    let context: u64 = 0
+    let last: Option<TextRef> = .None
+    for row in rows {
+        let (text, is_new) = text_of(mut texts, above, cells[row])
+        let recent = w.recent[row].find_index({ t => t == text })
+        let mine = own.get_cloned(text)
+        let k: u64 = 3
+        if last == .Some(text) { k = 1 } else if is_new { k = 0 } else if recent is .Some(q) { k = if q > 0 { 239 + q } else { 2 } }
+            else if mine is .Some(at) && at < OWN { k = 4 + at }
+            else if text.lent { k = 238 }
+        out.sym(style * 20 + std.num.min(19, context), k)
+        if k == 238 {
+            out.zig(277, text.at.to_i64() - w.last_lent - 1)?
+            w.last_lent = text.at.to_i64()
+        }
+        if k == 3 { out.num(200 + style, texts.list.len() - 1 - text.at)? }
+        context = if k >= 238 { 3 } else { k }
+        if mine is .None { own.insert(text, own.len()) }
+        to_front(mut w.recent[row], text)
+        last = .Some(text)
+    }
+}
+
+/// Which text a value is, and whether the tile brings it only now. One of the tile above always counts as that.
+priv fn text_of(mut texts: NewTexts, above: ColumnsAbove, cell: rhumb_tile.Cell) -> (TextRef, bool) {
+    if above.layer is .Some(_) && cell is .Text(word) {
+        if above.texts.get_cloned(word) is .Some(at) { return (TextRef { lent: true, at }, false) }
+    }
+    let is_new = texts.find(cell) is .None
+    (TextRef { lent: false, at: texts.number(cell) }, is_new)
+}
+
+/// Puts a text at the front of a row's recent list.
+priv fn to_front(mut recent: Vec<TextRef>, text: TextRef) {
+    let at: u64 = recent.find_index({ t => t == text }) ?? recent.len()
+    if at == recent.len() && at < RECENT { recent.push(text) }
+    at = std.num.min(at, RECENT - 1)
+    while at > 0 {
+        recent[at] = recent[at - 1]
+        at -= 1
+    }
+    recent[0] = text
+}

@@ -1,0 +1,116 @@
+/// Columns of numbers, sent as numbers and not as texts (section 8 of the spec).
+namespace rhumb_tile_writer
+
+const ZEROS_MOST: u64 = 9
+/// Decimal numbers stay below this, so that sums and steps are exact.
+const DECIMAL_MOST: f64 = 2251799813685248.0
+
+/// A way to send the values of a column, and about how many bits it takes.
+pub struct Sent {
+    pub symbols: Symbols,
+    pub bits: f64,
+}
+
+/// The values as decimals with few digits, or `.None` when they are something else. `values` are not empty.
+pub fn as_decimals(values: Vec<f64>) -> Option<Sent> fails { Unfit } {
+    let zeros: u64 = 0
+    for v in values {
+        while !is_exact(v, zeros) {
+            zeros += 1
+            if zeros > ZEROS_MOST { return .None }
+        }
+    }
+    let whole: Vec<i64> = []
+    for v in values {
+        if !is_exact(v, zeros) { return .None }
+        whole.push((v * power_of_ten(zeros)).round().to_i64())
+    }
+    let (alone, steps) = (Symbols.new(), Symbols.new())
+    let last: i64 = 0
+    for v in whole {
+        alone.zig(0, v)?
+        steps.zig(0, v - last)?
+        last = v
+    }
+    let (alone_bits, steps_bits) = (alone.rough_bits(), steps.rough_bits())
+    let style: u64 = if alone_bits <= steps_bits { 7 } else { 8 }
+    let out = Symbols.new()
+    out.sym(256, style)
+    out.sym(258, zeros)
+    let size: u64 = 0
+    last = 0
+    for v in whole {
+        let u = folded(if style == 7 { v } else { v - last })
+        out.num(style * 20 + std.num.min(19, size), u)?
+        size = rhumb_tile.bits(u)
+        last = v
+    }
+    .Some(Sent { symbols: out, bits: std.num.min(alone_bits, steps_bits) })
+}
+
+priv fn power_of_ten(zeros: u64) -> f64 {
+    let scale: f64 = 1.0
+    for _ in 0..zeros { scale *= 10.0 }
+    scale
+}
+
+/// Whether a reader gets exactly this number back from a whole number over a power of ten.
+priv fn is_exact(v: f64, zeros: u64) -> bool {
+    let scale = power_of_ten(zeros)
+    let whole = v * scale
+    whole.abs() < DECIMAL_MOST && (whole.round() / scale).to_bits() == v.to_bits()
+}
+
+/// The values bit by bit, each told from the last one or from the length of its shape.
+pub fn as_exact(values: Vec<f64>, reaches: Vec<rhumb_tile.Reach>) -> Sent {
+    let plain = told_from(values, reaches, .None)
+    let .Some(factor) = usual_factor(values, reaches) else { return plain }
+    let along = told_from(values, reaches, .Some(factor))
+    // Sending the factor itself takes 24 bits.
+    if along.bits + 24.0 < plain.bits { along } else { plain }
+}
+
+/// The middle one of all values over the length of their shape, short enough to send. Shapes that the edge of
+/// the tile cuts only count when there are no others.
+priv fn usual_factor(values: Vec<f64>, reaches: Vec<rhumb_tile.Reach>) -> Option<f64> {
+    for cut in [false, true] {
+        let all: Vec<f64> = []
+        for i in 0..values.len() {
+            if values[i] > 0.0 && (cut || !reaches[i].cut) { all.push(values[i] / reaches[i].length) }
+        }
+        if all.len() == 0 { continue }
+        all.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        let factor = std.f64.from_bits(all[all.len() / 2].to_bits() >> 40 << 40)
+        return if factor > 0.0 && factor.is_finite() { .Some(factor) } else { .None }
+    }
+    .None
+}
+
+priv fn told_from(values: Vec<f64>, reaches: Vec<rhumb_tile.Reach>, factor: Option<f64>) -> Sent {
+    let out = Symbols.new()
+    let steps = Symbols.new()
+    out.sym(256, 9)
+    out.sym(259, if factor is .Some(_) { 1 } else { 0 })
+    if factor is .Some(f) { out.bits(f.to_bits() >> 40, 24) }
+    let guess: u64 = 0
+    for i in 0..values.len() {
+        let context: u64 = 0
+        if factor is .Some(f) {
+            guess = (reaches[i].length * f).to_bits()
+            context = reaches[i].context()
+        }
+        let bits = values[i].to_bits()
+        let below = bits < guess
+        let off = if below { guess - bits } else { bits - guess }
+        let n = rhumb_tile.bits(off)
+        let step = 2 * n - (if below { 1 } else { 0 })
+        out.sym(180 + context, step)
+        steps.sym(0, step)
+        if n > 1 {
+            out.bits(off, n - 1)
+            steps.bits(off, n - 1)
+        }
+        guess = bits
+    }
+    Sent { symbols: out, bits: steps.rough_bits() }
+}

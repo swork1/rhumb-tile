@@ -75,6 +75,11 @@ pub struct Reach {
     pub cut: bool,
 }
 
+/// How much a number that goes with the length can be off, as a class from 0 to 19.
+pub fn Reach.context(reach: Reach) -> u64 {
+    std.num.min(9, bits(reach.length.to_u64()) / 2) + (if reach.cut { 10 } else { 0 })
+}
+
 pub fn Shapes.reaches(shapes: Shapes, extent: i64) -> Vec<Reach> {
     let found: Vec<Reach> = Vec.with_capacity(shapes.features.len())
     for feature in shapes.features {

@@ -4,7 +4,7 @@ This is a draft. Anything in it may change, and files made with it may stop work
 
 A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests, or asks a server for them. For a gentler start with pictures, read [README.md](README.md).
 
-**Must** marks a rule. A file that breaks one is not a Rhumb file, and a reader must refuse the part that breaks it. **Should** marks advice: without it a map still works, but slower.
+**Must** marks a rule. A file that breaks one is not a Rhumb file, and a reader must refuse the part that breaks it. **Should** marks advice: without it a map still works, but slower. A few rules are only for a writer, because a reader cannot see from one piece whether they were kept. They begin with "a writer must", and a reader need not check them.
 
 1. [Words and numbers](#1-words-and-numbers)
 2. [The map file](#2-the-map-file)
@@ -59,7 +59,7 @@ Sums with fractions are done in 64-bit floats, one step at a time in the order g
 | | All other halves |
 | | All language parts, up to the end of the file |
 
-The three `f64` lengths must be whole numbers from 0 to 2^53. Everything before the description takes 41 bytes. If the map has no `languages`, the file must end where the other halves end. A viewer usually gets the description, the tables and the root page in its first request, by asking for the first 16 KB.
+The three `f64` lengths must be whole numbers of at least 0 and below 2^53. Everything before the description takes 41 bytes. If the map has no `languages`, the file must end where the other halves end. A viewer usually gets the description, the tables and the root page in its first request, by asking for the first 16 KiB.
 
 ### The description
 
@@ -67,12 +67,12 @@ UTF-8 JSON, one object:
 
 | Key | | What |
 | --- | --- | --- |
-| `min`, `max` | must | The first and last zoom. |
-| `landing` | must | The landing zooms (see [Pieces](#3-pieces)), lowest first. Must include `min`. |
+| `min`, `max` | must | The first and last zoom. `min` must not be above `max`. |
+| `landing` | must | The landing zooms (see [Pieces](#3-pieces)), lowest first, each at most `max`. Must include `min`. |
 | `splits` | must | The zooms where a new page begins, lowest first, each above `min` and at most `max`. May be empty. |
 | `lanes` | must | How many lanes every piece has, 1 to 16. |
-| `fresh` | may | Landing zooms that have no growth piece. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
-| `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, `a` for landing pieces and `g` for growth pieces (see [Pieces](#3-pieces)). It helps a viewer keep to a budget. |
+| `fresh` | may | Landing zooms that have no growth piece, lowest first. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
+| `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, `a` for landing pieces and `g` for growth pieces (see [Pieces](#3-pieces)). Both lists start at zoom 0. A piece counts at the zoom of its own place, and a zoom without such pieces has 0. It helps a viewer keep to a budget. |
 | `languages` | may | The languages that are [stored on their own](#languages): a list of codes, such as `["de", "es"]`. Each is 1 to 35 letters (`a` to `z`, `A` to `Z`), digits, `-` and `_`. All must be different. An empty list means the same as none. |
 | `tables` | may | The [tables id](#the-tables-id): 1 to 64 letters, digits, `-` and `_`. A map needs one to be [on a server](#13-asking-a-server). |
 | `name`, `credit` | may | The map's name, and the credit a viewer must show. |
@@ -116,7 +116,7 @@ A page is a run of varints:
 1. Where its first drawing half starts, counted from the start of all drawing halves.
 2. Where its first other half starts, counted from the start of all other halves.
 3. Only if the map has languages: where its first language part starts, counted from the start of all language parts.
-4. How many top places it has. For each: x, y, then its **walk**. Its zoom is `min` for the root page, and the split zoom for any other page. Every page but the root page has exactly one top place, and it must be the one it was found under.
+4. How many top places it has. For an empty map, the root page has none. No place may be a top place twice. For each: x, y, then its **walk**. Its zoom is `min` for the root page, and the split zoom for any other page. Every page but the root page has exactly one top place, and it must be the one it was found under.
 5. Where the pages below start, counted from the start of all other pages.
 6. The length of each page below, in the order the walk met them. They lie one after another.
 
@@ -132,16 +132,16 @@ A page must end exactly where its last number ends. A place that no walk names h
 
 Every split costs a viewer one more wait for the places below it, so a writer should split as few times as the sizes allow:
 
-1. If the whole file up to the drawing halves fits in the first 16 KB without a split, do not split.
-2. Otherwise, put the first split at the highest zoom where everything up to the end of the root page still fits in the first 16 KB, or right after `min` if none does.
-3. Put each split after that at the highest zoom where no page that starts at the split before it is larger than 16 KB. Stop when no page needs another.
+1. If the whole file up to the drawing halves fits in the first 16 KiB without a split, do not split.
+2. Otherwise, put the first split at the highest zoom where everything up to the end of the root page still fits in the first 16 KiB, or right after `min` if none does.
+3. Put each split after that at the highest zoom where no page that starts at the split before it is larger than 16 KiB. Stop when no page needs another.
 
 ## 3. Pieces
 
 Every tile is in the file once or twice, always inside a piece.
 
-- **Landing piece:** one place on its own. There is one for every place at a landing zoom.
-- **Growth piece:** a place at the first zoom of a band and all places below it, down to the end of the band. It holds only what is new since the tile above. There is one for every place at the start of a band, unless that zoom is in `fresh`.
+- **Landing piece:** one place on its own. There is one for every place at a landing zoom that has a tile at or under it.
+- **Growth piece:** a place at the first zoom of a band and all places below it, down to the end of the band. It holds only what is new since the tile above. There is one for every place at the start of a band that has a tile at or under it, unless that zoom is in `fresh`.
 
 So the pieces for a tile follow from the landing zooms alone. For a tile at zoom `z`:
 
@@ -149,7 +149,7 @@ So the pieces for a tile follow from the landing zooms alone. For a tile at zoom
 - Otherwise: the growth piece of its band, on top of the tile above that piece. The band starts right after a landing zoom, so that tile is in a landing piece. Two pieces are enough for any tile.
 - The tile above is already here: the growth piece of its band alone.
 
-Both ways give the same tile. A landing piece must hold the same layers, properties, features and texts in the same order as the growth piece does, because growth further in may lean on either one.
+Both ways give the same tile. A writer must give a landing piece the same layers, properties, features and texts in the same order as the growth piece, because growth further in may lean on either one.
 
 ### Choosing landing zooms
 
@@ -159,6 +159,8 @@ A growth piece bundles a place with every place below it in its band. That shrin
 - **Offline or smaller files:** if `max >= min + 2`, stop landing zooms at `max - 2` (with `fresh` up to `max - 2`), leaving just `max - 1` to `max` as one growth band.
 - **Avoid wide growth bands** unless viewers always download whole regions at once.
 
+### Halves
+
 Each piece has two halves, stored apart. The **drawing half** has the shapes and the properties that the map is drawn with. The **other half** has the other properties and the ids. The map's maker decides which properties go where, and may decide it by zoom. A viewer can draw with the first and get the second later.
 
 ### Languages
@@ -167,7 +169,9 @@ Names in many languages take a lot of room, and a viewer shows one or two of the
 
 The map's maker decides which properties go to which language. A layer must not have the same property in two parts of a piece, halves included. A piece has no part for a language that none of its tiles use. The other half says which language parts there are.
 
-Each half has **lanes**. A layer is in the same lane in the whole map, and a tile must not have two layers with one name. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
+### Lanes
+
+Each half and each language part has **lanes**. A layer is in the same lane in the whole map, and a tile must not have two layers with one name. A lane is read on its own, so several readers can work side by side. A tile is the layers of lane 0, then those of lane 1, and so on.
 
 From here on, everything is about one lane. "The tile above" means the same lane of the tile above.
 
@@ -179,7 +183,7 @@ A half or a language part begins with a few bytes that say [what belongs togethe
 
 A map can be updated while someone looks at it. Then a viewer may hold an old piece and get a new one that builds on another version of it. These bytes show that, so that it is never drawn.
 
-**The drawing half** begins with tile ids. Every tile that a growth piece may build on has a **tile id**, a `u32` that is never 0. The id must be made from everything in the tile: its layers, features, shapes, ids and properties, their order, and which lane, half or language part each is in. So when any of that changes, the id changes. For example, it can be the first 4 bytes of a hash. (Two versions then get the same id by chance about once in 4 billion times.) A tile must have the same id in its landing piece as in its growth piece.
+**The drawing half** begins with tile ids. Every tile that a growth piece may build on has a **tile id**, a `u32` that is never 0. A writer must make the id from everything in the tile: its layers, features, shapes, ids and properties, their order, and which lane, half or language part each is in. So when any of that changes, the id changes. For example, it can be the first 4 bytes of a hash. (Two versions then get the same id by chance about once in 4 billion times.) A tile must have the same id in its landing piece as in its growth piece; a reader that reads both must compare them.
 
 1. Only if growth pieces begin at the zoom right after the last zoom of this piece: how many tiles this piece has at its last zoom (varint), then their ids, in the order of [the list of places](#6-the-list-of-places).
 2. Only in a growth piece: the id (`u32`) of the tile above, as it was when this piece was made, or 0 if there was none.
@@ -211,7 +215,7 @@ Like a lane of the other half, but with one stream: text lengths, one stream hea
 
 ### Texts
 
-The texts are values written as JSON and joined by commas, with nothing around them: `"Blue Lake","gravel",12.5,true`. Each is a text, a number, `true` or `false`. Numbers are read as 64-bit floats. If the packed length is not 0, the texts are packed with raw DEFLATE ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)) and must unpack to exactly the text length.
+The texts are values written as JSON and joined by commas, with nothing around them: `"Blue Lake","gravel",12.5,true`. Each is a text, a number, `true` or `false`. Numbers are read as 64-bit floats, and must be finite. If the packed length is not 0, the texts are packed with raw DEFLATE ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951)) and must unpack to exactly the text length.
 
 The first tile in the lane uses the first texts, the next tile the ones after, and so on. There must be exactly as many texts as all tiles together use.
 
@@ -283,6 +287,8 @@ The drawing half says which places are in the piece. Read them zoom by zoom, sta
 | 16, 32 | start mode | 0 to 3: how the first point of a part is sent. |
 | 64 | grows | Parts may follow parts of the tile above. |
 
+All other bits must be 0.
+
 6. For each layer in turn: its shapes, from the shapes stream, and, if its flag says so, its properties, from the properties stream.
 
 The landing piece never has layers with the *grows* flag. In a growth piece, a layer with that flag must have a layer with the same name and the same extent in the tile above. That one is called **the layer above**.
@@ -291,7 +297,7 @@ The landing piece never has layers with the *grows* flag. In a growth piece, a l
 
 A layer's shapes are read feature by feature. **Area** below is 1 for type 3, else 0.
 
-These carry over from one feature to the next, and start fresh in every layer: the previous type (starts at 0), the length class `l` (0), the start class `s` (9), the current position (0, 0), the start position (0, 0), the path position (0), the last followed part (-1) and whether the last part followed (0).
+These carry over from one feature to the next, and start fresh in every layer: the previous type (starts at 0), the length class `l` (0), the start class `s` (9), the current position (0, 0), the start position (0, 0), the path position (0), the last followed part (-1), whether the last part followed (0), and the remembered parts for [repeating points](#repeating-points) (none).
 
 For each feature:
 
@@ -387,7 +393,7 @@ A shape is a part with role 0 and all parts with role 1 after it, up to the next
 
 | `how` | What |
 | --- | --- |
-| 0 | A clean shape: every triangle turns the right way (`turn` below is 1 or 0). |
+| 0 | A clean shape. A writer must use this only when every triangle turns the right way (`turn` below is 1 or 0). |
 | 1 | No triangles. |
 | 2 | Any other shape: it crosses itself, has a hole outside its outline, or goes the other way round. |
 
@@ -433,7 +439,7 @@ A layer's properties are sent column by column. A **column** is one property of 
 
 A tile's **texts** are the ones it brings, numbered from 0. `seen` counts how many of them came up so far. It starts at 0 and runs on through all layers of the tile. The first use of a text must be the one numbered `seen`; that adds 1 to `seen`.
 
-Each feature has a **recent list** for the layer: the last 15 different texts it used, newest first. It starts empty.
+Each feature has a **recent list** for the layer: the last 15 different texts it used, newest first. It starts empty, and each half and each language part has its own. Values that stay (step 2 below) do not go into it.
 
 First, `num(250)`: the number of columns. In a layer that grows, columns can come from **the same half of the layer above**. Its columns are numbered from 0 in the order they were sent. For each column:
 
@@ -450,7 +456,7 @@ The other features are the column's **rows**. If there are no rows, the column i
 **3. Which rows have a value:** `sym(252)`:
 
 - 0: all.
-- 1: the same rows as in an earlier column of this layer. `num(253)` says how far back; 0 is the column just before this one.
+- 1: the rows that have a value in an earlier column of this layer, in the same half or language part. `num(253)` says how far back; 0 is the column just before this one.
 - 2: runs. `num(255)` rows without, then `num(254)` with, and so on in turn, until all rows are covered. They must fit exactly, and only the first run may be 0.
 
 **4. The style:** `sym(256)`, 0 to 9. It says how the values are sent. Only rows with a value take part.
@@ -477,16 +483,16 @@ Two texts count as the same here when both are the same number of this tile's te
 
 ### Styles 7 and 8: decimal numbers
 
-`d = sym(258)`, from 0 to 9. `k` starts at 0. For each row: `u = num(style * 20 + min(19, k))`, then `k = bits(u)`. Style 7: the value is `zigzag(u) / 10^d`. Style 8: add `zigzag(u)` to a sum that starts at 0; the value is `sum / 10^d`. The sum must stay between -2^53 and 2^53.
+`d = sym(258)`, from 0 to 9. `k` starts at 0. For each row: `u = num(style * 20 + min(19, k))`, then `k = bits(u)`. Style 7: the value is `zigzag(u) / 10^d`. Style 8: add `zigzag(u)` to a sum that starts at 0; the value is `sum / 10^d`. In both styles, `zigzag(u)` and the sum must stay above -2^53 and below 2^53.
 
 ### Style 9: numbers with every digit in use
 
 The 64 bits of the value are sent as the difference from a guess. `sym(259)` says which guess:
 
 - 0: the 64 bits of the value in the row before, 0 at the start.
-- 1: the length of the feature's shape. Read 24 plain bits: they are the top 24 bits of a 64-bit float, the **factor**, whose other bits are 0. The guess is the 64 bits of `length * factor`.
+- 1: the length of the feature's shape. Read 24 plain bits: they are the top 24 bits of a 64-bit float, the **factor**, whose other bits are 0. It must be finite. The guess is the 64 bits of `length * factor`.
 
-For each row: `s = sym(180 + c)`, where `c` is 0 for the first guess, and for the second `min(9, floor(bits(floor(length)) / 2))`, plus 10 if the feature is cut. Let `n = floor((s + 1) / 2)`, at most 64. The difference is 0 if `n` is 0, else `2^(n-1)` plus `n - 1` plain bits. It is negative if `s` is odd. Add it to the guess, as 64-bit whole numbers. The result is the 64 bits of the value, which must be a normal finite number, not infinity or NaN.
+For each row: `s = sym(180 + c)`, where `c` is 0 for the first guess, and for the second `min(9, floor(bits(floor(length)) / 2))`, plus 10 if the feature is cut. Let `n = floor((s + 1) / 2)`, at most 64. The difference is 0 if `n` is 0, else `2^(n-1)` plus `n - 1` plain bits. It is negative if `s` is odd. Add it to the guess, as whole numbers. The sum must be from 0 to 2^64 - 1. It is the 64 bits of the value, which must be finite: not infinity or NaN.
 
 A feature's **length** is the sum of the lengths of all its moves, `sqrt(dx * dx + dy * dy)`, in order, over all parts, with the closing move of closed rings. If it is below 0.5 it is 0.5. A feature is **cut** when any of its points has `x < 0`, `y < 0`, `x >= extent` or `y >= extent`.
 
@@ -513,7 +519,7 @@ An id must be from 0 to 2^64 - 1.
 
 ## 10. What a reader must check
 
-A reader must never crash, hang or read outside the file, whatever the bytes are. It must check every rule above that says *must*, and:
+A reader must never crash, hang or read outside the file, whatever the bytes are. It must check every rule above that says *must*, except those that begin with "a writer must", and:
 
 - every length and offset, before using it, against what is really there;
 - every number that picks something (a layer name, a text, a column, a corner, a part, a table) against how many there are;
@@ -543,7 +549,7 @@ When a check fails, the reader refuses the piece, or the page, or the file, and 
 | Features, parts, points, triangles | 2^22 each for a tile's lane |
 | Texts | 2^22 for a lane of a half or language part |
 | Layers in a tile, columns in a layer | 4,096 each |
-| Holes in a shape | 500 |
+| Holes in a shape with fold marks | 500 |
 
 With these limits, all sums on coordinates are exact in 64-bit floats. A reader may refuse files that need more memory than it has.
 
@@ -647,7 +653,8 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 
 | Context | Read as | What |
 | --- | --- | --- |
-| style × 20 + min(19, last) | symbol or number | Values |
+| style × 20 + min(19, last) | symbol or number | Values, styles 0 to 8 |
+| 180 + c | symbol | Values, style 9 |
 | 200 + style | number | A text used before |
 | 230 | zigzag | Id without its last digit |
 | 240 + last digit | symbol | Last digit of an id |

@@ -84,6 +84,13 @@ test "a map with every zoom whole comes back, with lanes and languages" {
     let bytes = write_map(settings, words, some_tiles(0, 3, mut words))?
     let about = rhumb_tile.Map.open(bytes)?.file.about.clone()
     assert about.name == settings.name && about.credit == settings.credit && about.tables is .Some(_)
+    // The water is in lane 1, and nothing else is.
+    let map = rhumb_tile.Map.open(bytes)?
+    let place = rhumb_tile.Place { z: 1, x: 1, y: 0 }
+    let number = map.tile(place, .Landing)? ?? fail rhumb_tile.Bad { why: "no tile" }
+    let layers: Vec<str> = []
+    for lane in map.lanes(number) { if lane.tile(place) is .Some(tile) { for layer in tile.layers { layers.push(map.words.text(layer.name).to_owned()) } } }
+    assert layers == ["roads", "water"] && map.lanes(number).len() == 2
     assert map_comes_back(bytes, some_tiles(0, 3, mut words), words)?
 }
 
@@ -134,22 +141,42 @@ test "the same tiles make the same file, and another tile another tile id" {
     assert ids[0] == new_ids[0] && ids[1] != new_ids[1] && ids[2] == new_ids[2]
 }
 
+/// Why the writer refuses a map.
+fn unfit(settings: Settings, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>) -> str {
+    try {
+        let _ = write_map(settings, words, tiles.clone())?
+        "it is fine"
+    } catch { Unfit { why } => why }
+}
+
 test "what a map cannot hold is refused" {
     let words = rhumb_tile.Words.new()
     let place = rhumb_tile.Place { z: 1, x: 0, y: 1 }
     let good = Settings.whole(0, 2)
-    assert (try write_map(Settings.whole(3, 2), words, [])).ok() is .None
-    assert (try write_map(good, words, [one_tile(place, 1, mut words), one_tile(place, 2, mut words)])).ok() is .None
-    assert (try write_map(good, words, [one_tile(rhumb_tile.Place { z: 3, x: 0, y: 0 }, 1, mut words)])).ok() is .None
-    assert (try write_map(good, words, [one_tile(rhumb_tile.Place { z: 1, x: 2, y: 0 }, 1, mut words)])).ok() is .None
-    // A property in a language that the map does not have.
-    assert (try write_map(good, words, [one_tile(place, 3, mut words)])).ok() is .None
-    let twice = one_tile(place, 1, mut words)
-    twice.layers[0].columns[1].list[0].name = words.number("name")
-    assert (try write_map(good, words, [twice])).ok() is .None
-    let short = one_tile(place, 1, mut words)
-    short.layers[0].ids = []
-    assert (try write_map(good, words, [short])).ok() is .None
+    let tile = one_tile(place, 1, mut words)
+    assert unfit(good, words, [tile.clone()]) == "it is fine"
+    assert unfit(Settings.whole(3, 2), words, []) == "bad zooms"
+    assert unfit(good, words, [tile.clone(), one_tile(place, 2, mut words)]) == "a place has two tiles"
+    for (z, x) in [(3u64, 0u64), (1, 2)] {
+        assert unfit(good, words, [one_tile(rhumb_tile.Place { z, x, y: 0 }, 1, mut words)]) == "a tile is not at a zoom of the map"
+    }
+    assert unfit(good, words, [one_tile(place, 3, mut words)]) == "a property is in a language that is not there"
+    let lanes = Settings.whole(0, 2)
+    lanes.lane_of = [LayerLane { layer: "water", lane: 1 }]
+    assert unfit(lanes, words, [tile.clone()]) == "a layer is in a lane that is not there"
+    let changed = tile.clone()
+    changed.layers[0].columns[1].list[0].name = words.number("name")
+    assert unfit(good, words, [changed]) == "a layer has the property name twice"
+    changed = tile.clone()
+    changed.layers[0].ids = []
+    assert unfit(good, words, [changed]) == "a layer does not have one id for each feature"
+    changed = tile.clone()
+    changed.layers[1].name = changed.layers[0].name
+    assert unfit(good, words, [changed]) == "a tile has two layers with one name"
+    changed = tile.clone()
+    for i in 0..changed.layers[0].shapes.features.len() { changed.layers[0].shapes.features[i].kind = 2 }
+    for i in 0..changed.layers[0].shapes.parts.len() { changed.layers[0].shapes.parts[i].closed = true }
+    assert unfit(good, words, [changed]) == "only the rings of areas can be closed"
 }
 
 test "a broken page is refused every time, and does not look empty" {

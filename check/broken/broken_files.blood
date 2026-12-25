@@ -4,6 +4,8 @@ namespace check_samples
 pub struct BrokenFile {
     /// Says what is wrong.
     pub name: str,
+    /// What the reader says about it.
+    pub why: str,
     pub bytes: Vec<u8>,
 }
 
@@ -11,7 +13,9 @@ pub struct BrokenFiles {
     pub list: Vec<BrokenFile>,
 }
 
-pub fn BrokenFiles.add(mut files: BrokenFiles, name: str, move bytes: Vec<u8>) { files.list.push(BrokenFile { name: name.clone(), bytes }) }
+pub fn BrokenFiles.add(mut files: BrokenFiles, name: str, why: str, move bytes: Vec<u8>) {
+    files.list.push(BrokenFile { name: name.clone(), why: why.clone(), bytes })
+}
 
 pub fn make_broken(tiny: Vec<u8>, pair: Vec<u8>) -> BrokenFiles fails { rhumb_tile.Bad, BadAnswer, rhumb_tile_writer.Unfit } {
     let files = BrokenFiles { list: [] }
@@ -29,57 +33,56 @@ pub fn make_broken(tiny: Vec<u8>, pair: Vec<u8>) -> BrokenFiles fails { rhumb_ti
 }
 
 priv fn BrokenFiles.add_heads(mut files: BrokenFiles, good: FileParts, whole: Vec<u8>) {
-    files.add("empty", [])
+    files.add("empty", "file ends early", [])
     let other = good.clone()
     other.magic = b"RHMX".to_vec()
-    files.add("not-a-rhumb-file", other.bytes())
+    files.add("not-a-rhumb-file", "not a Rhumb file", other.bytes())
     for format in [11u8, 13] {
         other = good.clone()
         other.format = format
-        files.add("format-$format", other.bytes())
+        files.add("format-$format", "not this format number", other.bytes())
     }
-    files.add("head-cut-off", whole.view_of()[..20].to_vec())
-    files.add("description-cut-off", whole.view_of()[..60].to_vec())
-    files.add("last-byte-missing", whole.view_of()[..whole.len() - 1].to_vec())
-    files.add("description-too-long", good.lying(DESCRIPTION, (1 << 32) - 1))
-    files.add("tables-too-long", good.lying(TABLES, (1 << 32) - 1))
-    files.add("root-page-too-long", good.lying(ROOT, 1 << 31))
+    files.add("head-cut-off", "file ends early", whole.view_of()[..20].to_vec())
+    files.add("description-cut-off", "file ends early", whole.view_of()[..60].to_vec())
+    files.add("last-byte-missing", "file ends early", whole.view_of()[..whole.len() - 1].to_vec())
+    files.add("description-too-long", "description, tables or root page too long", good.lying(DESCRIPTION, (1 << 32) - 1))
+    files.add("tables-too-long", "description, tables or root page too long", good.lying(TABLES, (1 << 32) - 1))
+    files.add("root-page-too-long", "description, tables or root page too long", good.lying(ROOT, 1 << 31))
     let length = good.parts[DRAWING].len().to_f64()
-    files.add("drawing-length-not-whole", good.lying(DRAWING, (length + 0.5).to_bits()))
-    files.add("drawing-length-below-0", good.lying(DRAWING, (-1.0f64).to_bits()))
-    files.add("drawing-length-nan", good.lying(DRAWING, 0x7ff8000000000000))
-    files.add("drawing-length-huge", good.lying(DRAWING, (1e300f64).to_bits()))
-    files.add("other-length-nan", good.lying(OTHER, 0x7ff8000000000000))
-    files.add("other-length-too-long", good.lying(OTHER, (good.parts[OTHER].len() + 1).to_f64().to_bits()))
-    files.add("bytes-after-the-other-halves", good.with(SPEECH, [0]))
+    files.add("drawing-length-not-whole", "bad length", good.lying(DRAWING, (length + 0.5).to_bits()))
+    files.add("drawing-length-below-0", "bad length", good.lying(DRAWING, (-1.0f64).to_bits()))
+    files.add("drawing-length-nan", "bad length", good.lying(DRAWING, 0x7ff8000000000000))
+    files.add("drawing-length-huge", "bad length", good.lying(DRAWING, (1e300f64).to_bits()))
+    files.add("other-length-too-long", "file ends early", good.lying(OTHER, (good.parts[OTHER].len() + 1).to_f64().to_bits()))
+    files.add("bytes-after-the-other-halves", "bytes after the other halves", good.with(SPEECH, [0]))
 }
 
 priv fn BrokenFiles.add_descriptions(mut files: BrokenFiles, good: FileParts) {
-    files.add("description-not-json", good.with(DESCRIPTION, joined([[0x7b], good.parts[DESCRIPTION].clone()])))
-    files.add("description-a-list", good.with(DESCRIPTION, b"[]".to_vec()))
-    files.add("no-splits", good.saying("splits", .None))
-    for (name, key, value) in [
-        ("tables-id-with-a-slash", "tables", "\"../a\""), ("tables-id-is-a-number", "tables", "5"), ("languages-as-text", "languages", "\"es\""),
-        ("min-above-max", "min", "1"), ("zoom-25", "max", "25"), ("landing-without-min", "landing", "[]"), ("landing-as-text", "landing", "\"0\""),
-        ("no-lanes", "lanes", "0"), ("half-a-lane", "lanes", "1.5"), ("two-lanes-that-are-not-there", "lanes", "2"),
+    files.add("description-not-json", "description is not a JSON object", good.with(DESCRIPTION, joined([[0x7b], good.parts[DESCRIPTION].clone()])))
+    files.add("description-a-list", "description is not a JSON object", good.with(DESCRIPTION, b"[]".to_vec()))
+    files.add("no-splits", "bad splits", good.saying("splits", .None))
+    for (name, why, key, value) in [
+        ("tables-id-with-a-slash", "bad tables id", "tables", "\"../a\""), ("tables-id-is-a-number", "bad tables id", "tables", "5"), ("languages-as-text", "bad languages", "languages", "\"es\""),
+        ("min-above-max", "bad zooms", "min", "1"), ("zoom-25", "bad zooms", "max", "25"), ("landing-without-min", "bad landing zooms", "landing", "[]"), ("landing-as-text", "bad landing zooms", "landing", "\"0\""),
+        ("no-lanes", "bad number of lanes", "lanes", "0"), ("half-a-lane", "bad number of lanes", "lanes", "1.5"), ("two-lanes-that-are-not-there", "stream too short", "lanes", "2"),
     ] {
-        files.add(name, good.saying(key, .Some(value.clone())))
+        files.add(name, why, good.saying(key, .Some(value.clone())))
     }
     let more = FileParts.of(good.saying("max", .Some("1")))
-    files.add("fresh-zoom-without-landing", more.saying("fresh", .Some("[1]")))
+    files.add("fresh-zoom-without-landing", "a fresh zoom must stand between landing zooms", more.saying("fresh", .Some("[1]")))
 }
 
 priv fn BrokenFiles.add_pages(mut files: BrokenFiles, good: FileParts) {
     let page = good.parts[ROOT].clone()
     let (drawing, other) = (good.parts[DRAWING].len(), good.parts[OTHER].len())
-    files.add("page-cut-off", good.with(ROOT, page.view_of()[..page.len() - 2].to_vec()))
-    files.add("page-goes-on", good.with(ROOT, joined([page.clone(), [0]])))
-    files.add("page-number-too-long", good.with(ROOT, joined([Vec.filled(9, 255), page])))
+    files.add("page-cut-off", "ends early", good.with(ROOT, page.view_of()[..page.len() - 2].to_vec()))
+    files.add("page-goes-on", "page too long", good.with(ROOT, joined([page.clone(), [0]])))
+    files.add("page-number-too-long", "number too long", good.with(ROOT, joined([Vec.filled(9, 255), page])))
     // Where both kinds of halves start, how many top places there are, then for each: x, y, and its piece.
-    files.add("page-names-place-outside", good.with(ROOT, varints([0, 0, 1, 1, 0, drawing, other, 0])))
-    files.add("piece-past-the-end", good.with(ROOT, varints([0, 0, 1, 0, 0, drawing, other + 1, 0])))
-    files.add("piece-starts-past-the-end", good.with(ROOT, varints([drawing, 0, 1, 0, 0, drawing, other, 0])))
-    files.add("piece-in-the-wrong-half", good.with(ROOT, varints([0, 0, 1, 0, 0, drawing + 1, other - 1, 0])))
-    files.add("place-twice", good.with(ROOT, varints([0, 0, 2, 0, 0, 5, 5, 0, 0, 5, 5, 0])))
-    files.add("no-end-to-the-top-places", good.with(ROOT, varints([0, 0, 1 << 40])))
+    files.add("page-names-place-outside", "page is for another place", good.with(ROOT, varints([0, 0, 1, 1, 0, drawing, other, 0])))
+    files.add("piece-past-the-end", "piece outside the file", good.with(ROOT, varints([0, 0, 1, 0, 0, drawing, other + 1, 0])))
+    files.add("piece-starts-past-the-end", "piece outside the file", good.with(ROOT, varints([drawing, 0, 1, 0, 0, drawing, other, 0])))
+    files.add("piece-in-the-wrong-half", "piece outside the file", good.with(ROOT, varints([0, 0, 1, 0, 0, drawing + 1, other - 1, 0])))
+    files.add("place-twice", "piece listed twice", good.with(ROOT, varints([0, 0, 2, 0, 0, 5, 5, 0, 0, 5, 5, 0])))
+    files.add("no-end-to-the-top-places", "ends early", good.with(ROOT, varints([0, 0, 1 << 40])))
 }

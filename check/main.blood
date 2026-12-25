@@ -133,19 +133,23 @@ priv fn check_rewritten(bytes: [u8], right: RightTiles) -> Found {
     }
 }
 
-/// Every broken file must be refused, and nothing else may happen. The files must be the ones that `--make` writes.
+/// Every broken file must be refused for its own reason, and nothing else may happen. The files must be the ones that `--make` writes.
 priv fn check_broken(folder: str, right: BrokenFiles) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let names = maps_in(folder)?
     let (missed, other): (str, str) = ("", "")
     for name in names {
         let bytes = std.sys.Fs.read("$folder/$name.rhumb")?
-        if refusal(bytes) is .None { missed.push(" $name") }
-        if !right.list.any({ f => f.name == name && f.bytes == bytes }) { other.push(" $name") }
+        let .Some(at) = right.list.find_index({ f => f.name == name }) else {
+            other.push(" $name")
+            continue
+        }
+        if refusal(bytes) != .Some(right.list[at].why.clone()) { missed.push(" $name") }
+        if right.list[at].bytes != bytes { other.push(" $name") }
     }
-    if missed != "" { std.sys.Stdio.write_out("${padded("broken")} NOT refused:$missed\n")? }
+    if missed != "" { std.sys.Stdio.write_out("${padded("broken")} NOT refused for the right reason:$missed\n")? }
     if other != "" { std.sys.Stdio.write_out("${padded("broken")} not what is made now:$other\n")? }
     let good = missed == "" && other == "" && names.len() == right.list.len()
-    std.sys.Stdio.write_out("${padded("broken")} ${names.len()} files, ${if good { "all refused" } else { "NOT all right" }}\n")?
+    std.sys.Stdio.write_out("${padded("broken")} ${names.len()} files, ${if good { "all refused for the right reason" } else { "NOT all right" }}\n")?
     good
 }
 

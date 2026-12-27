@@ -1,0 +1,190 @@
+/// Makes a map piece by piece, so that its tiles never have to be in memory together.
+namespace rhumb_tile_writer
+
+/// With more pieces than this, the tables are learned from this many, spread over the map.
+const LEARN_FROM: u64 = 16384
+
+/// A map being made. First [[MapMaker.count]] every piece that [[MapMaker.to_count]] names, then
+/// [[MapMaker.pack]] every piece from 0 to [[MapMaker.len]], and at the end [[MapMaker.finish]].
+pub struct MapMaker {
+    settings: Settings,
+    about: rhumb_tile.Description,
+    places: Places,
+    /// How long the parts of each piece are, once it is packed.
+    sizes: Sizes,
+    counts: Counts,
+    /// How many pieces still have to be counted, and packed.
+    uncounted: u64,
+    unpacked: u64,
+    /// The tables, and their bytes, once they are known.
+    learned: Option<Learned>,
+    tables: Vec<u8>,
+}
+
+/// What a file has besides the pieces.
+pub struct Finished {
+    /// Everything before the first drawing half.
+    pub start: Vec<u8>,
+    /// The numbers of all pieces, in the order they come in the file: first the drawing halves of all of them, then the
+    /// other halves, then the language parts.
+    pub order: Vec<u64>,
+}
+
+/// `places` are those of all tiles, in any order.
+pub fn MapMaker.new(settings: Settings, places: Vec<rhumb_tile.Place>) -> MapMaker fails { Unfit } {
+    let given: Vec<u64> = []
+    if settings.splits is .Some(list) { given = list.clone() }
+    let about = check_description(settings.describe(given, .None, .None))?
+    let found = Places.of(settings, places)?
+    let sizes = Sizes { keys: [], list: [], kinds: if settings.languages.len() > 0 { 3 } else { 2 } }
+    for z in about.min..about.deepest + 1 {
+        for place in found.at_zoom(z) { for piece in pieces_at(about, place) { sizes.keys.push(piece.key()) } }
+    }
+    sizes.list = Vec.filled(sizes.keys.len(), [0; 3])
+    let maker = MapMaker {
+        settings: settings.clone(), about, places: found, counts: Counts.new(), uncounted: 0, unpacked: sizes.keys.len(), sizes, learned: .None, tables: [],
+    }
+    if settings.before is .Some(before) {
+        let (learned, tables) = kept_tables(before)?
+        maker.learned = .Some(learned)
+        maker.tables = tables
+    }
+    maker.uncounted = maker.to_count().len()
+    maker
+}
+
+/// How many pieces the map has.
+pub fn MapMaker.len(maker: MapMaker) -> u64 { maker.sizes.keys.len() }
+
+/// The numbers of the pieces to learn the tables from: none when the tables are those of the version before.
+pub fn MapMaker.to_count(maker: MapMaker) -> Vec<u64> {
+    if maker.settings.before is .Some(_) { return [] }
+    let all = maker.len()
+    let some = std.num.min(all, LEARN_FROM)
+    [i * all / some for i in 0..some]
+}
+
+priv fn MapMaker.piece(maker: MapMaker, number: u64) -> rhumb_tile.Piece {
+    let key = maker.sizes.keys[number]
+    rhumb_tile.Piece { place: place_of(key >> 1), grows: key & 1 == 1 }
+}
+
+/// The places of the tiles that a piece is made from. With every zoom stored whole, that is one at most.
+pub fn MapMaker.needs(maker: MapMaker, number: u64) -> Vec<rhumb_tile.Place> {
+    let piece = maker.piece(number)
+    let found = maker.places.under(piece.place, rhumb_tile.last_zoom(maker.about, piece))
+    if piece.grows { found.push(piece.place.above(1)) }
+    found.retain({ place => maker.places.has_tile(place) })
+    found
+}
+
+/// Counts what is in a piece. `tiles` has at least the ones it [[MapMaker.needs]].
+pub fn MapMaker.count(mut maker: MapMaker, number: u64, words: rhumb_tile.Words, tiles: Tiles) fails { Unfit } {
+    fits(maker.uncounted > 0, "a piece is counted that need not be")?
+    maker.gather(number, words, tiles)?.count(mut maker.counts)
+    maker.uncounted -= 1
+}
+
+/// The bytes of a piece. `tiles` is the same as for [[MapMaker.count]].
+pub fn MapMaker.pack(mut maker: MapMaker, number: u64, words: rhumb_tile.Words, tiles: Tiles) -> PackedPiece fails { Unfit } {
+    maker.learn()?
+    fits(maker.sizes.list[number][0] == 0, "a piece is packed twice")?
+    let streams = maker.gather(number, words, tiles)?
+    let .Some(learned) = maker.learned else { fail Unfit { why: "there are no tables" } }
+    let piece = streams.pack(learned, words, maker.settings.languages.len() > 0)?
+    maker.sizes.list[number] = [piece.drawing.len(), piece.other.len(), piece.speech.len()]
+    maker.unpacked -= 1
+    piece
+}
+
+priv fn MapMaker.gather(maker: MapMaker, number: u64, words: rhumb_tile.Words, tiles: Tiles) -> PieceStreams fails { Unfit } {
+    for place in maker.needs(number) { fits(tiles.at(place) is .Some(_), "a tile that a piece needs is missing")? }
+    PieceStreams.gather(maker.about, words, maker.places, tiles, maker.piece(number))?
+}
+
+/// Works out the tables, unless they are known.
+priv fn MapMaker.learn(mut maker: MapMaker) fails { Unfit } {
+    if maker.learned is .Some(_) { return }
+    fits(maker.uncounted == 0, "some pieces are not counted yet")?
+    let learned = Learned.of(maker.counts)
+    maker.tables = learned.pack()
+    maker.learned = .Some(learned)
+}
+
+/// Call it once, after the last piece.
+pub fn MapMaker.finish(mut maker: MapMaker) -> Finished fails { Unfit } {
+    maker.learn()?
+    fits(maker.unpacked == 0, "some pieces are not packed yet")?
+    let settings = maker.settings.clone()
+    let id: Option<str> = if settings.tables_id { .Some(settings.name_tables(maker.tables)) } else { .None }
+    let mean = maker.means()
+    let splits: Vec<u64> = []
+    if settings.splits is .Some(given) { splits = given.clone() } else {
+        // The splits are in the description too, which takes a few bytes for each.
+        let before = 41 + settings.describe([], id, .Some(mean)).len() + 3 * (settings.max - settings.min) + maker.tables.len()
+        splits = best_splits(maker.about, maker.places, maker.sizes, before)
+    }
+    let description = settings.describe(splits, id, .Some(mean))
+    check_description(description)?
+    let pages = Pages.lay_out(maker.about, splits, maker.places, maker.sizes)
+    let start = maker.start(description, pages)?
+    Finished { start, order: pages.order }
+}
+
+/// Reads a description as a reader would, which finds all that is wrong with the settings.
+priv fn check_description(description: Vec<u8>) -> rhumb_tile.Description fails { Unfit } {
+    try { rhumb_tile.Description.read(description)? } catch { rhumb_tile.Bad { why } => fail Unfit { why } }
+}
+
+/// The tables of the version before, and their bytes as they are in its file.
+priv fn kept_tables(before: Vec<u8>) -> (Learned, Vec<u8>) fails { Unfit } {
+    try {
+        let at = rhumb_tile.FileHead.read(before)?.tables
+        rhumb_tile.need(at.end <= before.len(), "file ends early")?
+        let tables: Vec<u8> = []
+        tables.push_bytes(before[at.start..at.end])
+        (Learned.from(rhumb_tile.Tables.read(tables)?)?, tables)
+    } catch {
+        rhumb_tile.Bad { why } => fail Unfit { why: "the version before: $why" }
+        Unfit { why } => fail Unfit { why }
+    }
+}
+
+priv fn MapMaker.means(maker: MapMaker) -> Means {
+    let zooms = maker.about.max + 1
+    let (counts, sums): (Vec<u64>, Vec<u64>) = (Vec.filled(2 * zooms, 0), Vec.filled(2 * zooms, 0))
+    for i in 0..maker.len() {
+        let piece = maker.piece(i)
+        let at = 2 * piece.place.z + (if piece.grows { 1 } else { 0 })
+        counts[at] += 1
+        sums[at] += maker.sizes.list[i][0]
+    }
+    let found = Means { landing: [], growth: [] }
+    for at in 0..2 * zooms {
+        let mean = if counts[at] > 0 { (sums[at] + counts[at] / 2) / counts[at] } else { 0 }
+        if at % 2 == 0 { found.landing.push(mean) } else { found.growth.push(mean) }
+    }
+    found
+}
+
+/// The head of the file, the description, the tables and the pages.
+priv fn MapMaker.start(maker: MapMaker, description: Vec<u8>, pages: Pages) -> Vec<u8> fails { Unfit } {
+    fits(description.len() <= 1 << 20, "the description is larger than 1 MiB")?
+    fits(pages.order.len() == maker.len(), "a piece is not on any page")?
+    for length in pages.longest { fits(length <= 1 << 24, "a page is larger than 16 MiB; split at more zooms")? }
+    let (drawing, other): (u64, u64) = (0, 0)
+    for each in maker.sizes.list {
+        drawing += each[0]
+        other += each[1]
+    }
+    let out: Vec<u8> = []
+    out.push_bytes(b"RHMB")
+    out.push(rhumb_tile.FORMAT)
+    for length in [description.len(), maker.tables.len(), pages.root.len()] { push_bytes_of(mut out, length, 4) }
+    for length in [pages.rest.len(), drawing, other] { push_bytes_of(mut out, length.to_f64().to_bits(), 8) }
+    out.push_bytes(description)
+    out.push_bytes(maker.tables)
+    out.push_bytes(pages.root)
+    out.push_bytes(pages.rest)
+    out
+}

@@ -1,116 +1,16 @@
-/// Writes a whole map (section 2 of the spec).
+/// Writes a whole map at once (section 2 of the spec).
 namespace rhumb_tile_writer
 
-/// The bytes of a map file with these tiles. They are given as a reader gives them: the names and texts are
-/// numbers in `words`, and every property says in which part of a piece it goes. What a reader works out itself
-/// may be left as it is: roles, triangles, parents, and whether a layer grows.
+/// The bytes of a map file with these tiles, for a map that fits in memory. [[Tiles.sort]] says how to give them.
 pub fn write_map(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile.Tile>) -> Vec<u8> fails { Unfit } {
-    let given: Vec<u64> = []
-    if settings.splits is .Some(list) { given = list.clone() }
-    let about = check_description(settings.describe(given, .None, .None))?
+    let maker = MapMaker.new(settings, [t.place for t in tiles])?
     let sorted = Tiles.sort(settings, words, move tiles)?
-    let counts = Counts.new()
-    let streams: Vec<PieceStreams> = []
-    for piece in all_pieces(about, sorted) {
-        let made = PieceStreams.gather(about, words, sorted, piece)?
-        if settings.before is .None { made.count(mut counts) }
-        streams.push(made)
-    }
-    let ids: Vec<u32> = []
-    if streams.any({ s => s.piece.grows }) { ids = tile_ids(sorted, words) }
-    let (learned, tables) = if settings.before is .Some(before) { kept_tables(before)? } else { new_tables(counts) }
+    for number in maker.to_count() { maker.count(number, words, sorted)? }
     let packed: Vec<PackedPiece> = []
-    let languages = settings.languages.len() > 0
-    let sizes = Sizes { numbers: std.BTreeMap.new(), list: [], kinds: if languages { 3 } else { 2 } }
-    for each in streams {
-        let piece = each.pack(learned, words, languages, ids)?
-        sizes.numbers.insert(each.piece.key(), sizes.list.len())
-        sizes.list.push([piece.drawing.len(), piece.other.len(), piece.speech.len()])
-        packed.push(piece)
-    }
-    let id: Option<str> = if settings.tables_id { .Some(settings.name_tables(tables)) } else { .None }
-    let mean = means(about, streams, packed)
-    let splits = given.clone()
-    if settings.splits is .None {
-        // The splits are in the description too, which takes a few bytes for each.
-        let before = 41 + settings.describe(splits, id, .Some(mean)).len() + 3 * (about.max - about.min) + tables.len()
-        splits = best_splits(about, sorted, sizes, before)
-    }
-    let description = settings.describe(splits, id, .Some(mean))
-    check_description(description)?
-    put_together(description, tables, Pages.lay_out(about, splits, sorted, sizes), packed)?
-}
-
-/// Reads a description as a reader would, which finds all that is wrong with the settings.
-priv fn check_description(description: Vec<u8>) -> rhumb_tile.Description fails { Unfit } {
-    try { rhumb_tile.Description.read(description)? } catch { rhumb_tile.Bad { why } => fail Unfit { why } }
-}
-
-priv fn new_tables(counts: Counts) -> (Learned, Vec<u8>) {
-    let learned = Learned.of(counts)
-    let tables = learned.pack()
-    (learned, tables)
-}
-
-/// The tables of the version before, and their bytes as they are in its file.
-priv fn kept_tables(before: Vec<u8>) -> (Learned, Vec<u8>) fails { Unfit } {
-    try {
-        let at = rhumb_tile.FileHead.read(before)?.tables
-        rhumb_tile.need(at.end <= before.len(), "file ends early")?
-        let tables: Vec<u8> = []
-        tables.push_bytes(before[at.start..at.end])
-        (Learned.from(rhumb_tile.Tables.read(tables)?)?, tables)
-    } catch {
-        rhumb_tile.Bad { why } => fail Unfit { why: "the version before: $why" }
-        Unfit { why } => fail Unfit { why }
-    }
-}
-
-/// Every piece of the map, zoom by zoom.
-priv fn all_pieces(about: rhumb_tile.Description, tiles: Tiles) -> Vec<rhumb_tile.Piece> {
-    let found: Vec<rhumb_tile.Piece> = []
-    for place in tiles.places_from(tiles.tops, about.deepest) { found.append_copy(pieces_at(about, place)) }
-    found
-}
-
-priv fn means(about: rhumb_tile.Description, streams: Vec<PieceStreams>, packed: Vec<PackedPiece>) -> Means {
-    let found = Means { landing: [], growth: [] }
-    for z in 0..about.max + 1 {
-        for grows in [false, true] {
-            let (count, sum): (u64, u64) = (0, 0)
-            for i in 0..streams.len() {
-                if streams[i].piece.place.z == z && streams[i].piece.grows == grows {
-                    count += 1
-                    sum += packed[i].drawing.len()
-                }
-            }
-            let mean = if count > 0 { (sum + count / 2) / count } else { 0 }
-            if grows { found.growth.push(mean) } else { found.landing.push(mean) }
-        }
-    }
-    found
-}
-
-priv fn put_together(description: Vec<u8>, tables: Vec<u8>, pages: Pages, packed: Vec<PackedPiece>) -> Vec<u8> fails { Unfit } {
-    fits(description.len() <= 1 << 20, "the description is larger than 1 MiB")?
-    fits(pages.order.len() == packed.len(), "a piece is not on any page")?
-    for length in pages.longest { fits(length <= 1 << 24, "a page is larger than 16 MiB; split at more zooms")? }
-    let (drawing, other): (u64, u64) = (0, 0)
-    for piece in packed {
-        drawing += piece.drawing.len()
-        other += piece.other.len()
-    }
-    let out: Vec<u8> = []
-    out.push_bytes(b"RHMB")
-    out.push(rhumb_tile.FORMAT)
-    for length in [description.len(), tables.len(), pages.root.len()] { push_bytes_of(mut out, length, 4) }
-    for length in [pages.rest.len(), drawing, other] { push_bytes_of(mut out, length.to_f64().to_bits(), 8) }
-    out.push_bytes(description)
-    out.push_bytes(tables)
-    out.push_bytes(pages.root)
-    out.push_bytes(pages.rest)
-    for n in pages.order { out.push_bytes(packed[n].drawing) }
-    for n in pages.order { out.push_bytes(packed[n].other) }
-    for n in pages.order { out.push_bytes(packed[n].speech) }
-    out
+    for number in 0..maker.len() { packed.push(maker.pack(number, words, sorted)?) }
+    let Finished { start, order } = maker.finish()?
+    for number in order { start.push_bytes(packed[number].drawing) }
+    for number in order { start.push_bytes(packed[number].other) }
+    for number in order { start.push_bytes(packed[number].speech) }
+    start
 }

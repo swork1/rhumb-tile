@@ -4,10 +4,10 @@ namespace rhumb_tile_writer
 /// A piece before it is packed.
 pub struct PieceStreams {
     pub piece: rhumb_tile.Piece,
-    /// The tiles at its last zoom, when growth pieces build on them, by number.
-    base: Option<Vec<u64>>,
-    /// The number of the tile above, for a growth piece that has one.
-    made_from: Option<u64>,
+    /// The ids of the tiles at its last zoom, when growth pieces build on them.
+    base: Option<Vec<u32>>,
+    /// The id of the tile above, or 0 when there is none.
+    made_from: u32,
     lanes: Vec<LaneStreams>,
 }
 
@@ -27,10 +27,10 @@ pub fn pieces_at(about: rhumb_tile.Description, place: rhumb_tile.Place) -> Vec<
     found
 }
 
-/// Gathers a place and, in a growth piece, all places below it in its band.
-pub fn PieceStreams.gather(about: rhumb_tile.Description, words: rhumb_tile.Words, tiles: Tiles, piece: rhumb_tile.Piece) -> PieceStreams fails { Unfit } {
+/// Gathers a place and, in a growth piece, all places below it in its band. `tiles` has at least the ones it needs.
+pub fn PieceStreams.gather(about: rhumb_tile.Description, words: rhumb_tile.Words, map: Places, tiles: Tiles, piece: rhumb_tile.Piece) -> PieceStreams fails { Unfit } {
     let last = rhumb_tile.last_zoom(about, piece)
-    let places = tiles.places_from([piece.place], last)
+    let places = map.under(piece.place, last)
     let numbers: Vec<Option<u64>> = []
     for place in places { numbers.push(tiles.at(place)) }
     let languages = languages_in(tiles, numbers)
@@ -42,20 +42,21 @@ pub fn PieceStreams.gather(about: rhumb_tile.Description, words: rhumb_tile.Word
             if numbers[i] is .Some(n) { tile = .Some(tiles_of[n]) }
             let over: Option<view rhumb_tile.Tile> = .None
             if piece.grows { if tiles.at(places[i].above(1)) is .Some(n) { over = .Some(tiles_of[n]) } }
-            let below: Option<u64> = if places[i].z < about.max { .Some(tiles.below(places[i])) } else { .None }
+            let below: Option<u64> = if places[i].z < about.max { .Some(map.below(places[i])) } else { .None }
             lane.place(words, tile, over, below)?
         }
         made.push(lane)
     }
-    let base: Option<Vec<u64>> = .None
+    let base: Option<Vec<u32>> = .None
     if about.grows_at(last + 1) {
-        let list: Vec<u64> = []
+        let list: Vec<u32> = []
         for i in 0..places.len() {
-            if places[i].z == last { if numbers[i] is .Some(n) { list.push(n) } }
+            if places[i].z == last { if numbers[i] is .Some(n) { list.push(tiles.id(n, words)) } }
         }
         base = .Some(list)
     }
-    let made_from: Option<u64> = if piece.grows { tiles.at(piece.place.above(1)) } else { .None }
+    let made_from: u32 = 0
+    if piece.grows { if tiles.at(piece.place.above(1)) is .Some(n) { made_from = tiles.id(n, words) } }
     PieceStreams { piece, base, made_from, lanes: made }
 }
 
@@ -88,14 +89,13 @@ pub fn PieceStreams.count(streams: PieceStreams, mut counts: Counts) {
     }
 }
 
-/// `ids` are the ids of all tiles, by number.
-pub fn PieceStreams.pack(streams: PieceStreams, learned: Learned, words: rhumb_tile.Words, languages: bool, ids: Vec<u32>) -> PackedPiece fails { Unfit } {
+pub fn PieceStreams.pack(streams: PieceStreams, learned: Learned, words: rhumb_tile.Words, languages: bool) -> PackedPiece fails { Unfit } {
     let drawing: Vec<u8> = []
     if streams.base is .Some(list) {
         push_varint(mut drawing, list.len())
-        for n in list { push_bytes_of(mut drawing, ids[n].to_u64(), 4) }
+        for id in list { push_bytes_of(mut drawing, id.to_u64(), 4) }
     }
-    if streams.piece.grows { push_bytes_of(mut drawing, if streams.made_from is .Some(n) { ids[n].to_u64() } else { 0 }, 4) }
+    if streams.piece.grows { push_bytes_of(mut drawing, streams.made_from.to_u64(), 4) }
     let (front, back): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
     for lane in streams.lanes {
         let names = lane.pack_names(words)

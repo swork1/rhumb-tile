@@ -1,4 +1,4 @@
-/// The tiles of a map, sorted into lanes and checked.
+/// Tiles of a map, sorted into lanes and checked.
 namespace rhumb_tile_writer
 
 pub struct Tiles {
@@ -6,22 +6,18 @@ pub struct Tiles {
     pub lanes: Vec<Vec<rhumb_tile.Tile>>,
     /// The number of each tile, by [[rhumb_tile.Place.key]].
     numbers: std.BTreeMap<u64, u64>,
-    /// Every place with a tile at or under it.
-    pub places: std.BTreeSet<u64>,
-    /// The places at the first zoom, sorted.
-    pub tops: Vec<rhumb_tile.Place>,
 }
 
+/// `tiles` are given as a reader gives them: the names and texts are numbers in `words`, and every property says in
+/// which part of a piece it goes. What a reader works out itself may be left as it is: roles, triangles, parents, and
+/// whether a layer grows.
 pub fn Tiles.sort(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile.Tile>) -> Tiles fails { Unfit } {
-    let found = Tiles { lanes: [], numbers: std.BTreeMap.new(), places: std.BTreeSet.new(), tops: [] }
+    let found = Tiles { lanes: [], numbers: std.BTreeMap.new() }
     for _ in 0..settings.lanes { found.lanes.push([]) }
     for each in settings.lane_of { fits(each.lane < settings.lanes, "a layer is in a lane that is not there")? }
     for tile in move tiles {
         let place = tile.place
-        fits(place.is_real() && place.z >= settings.min && place.z <= settings.max, "a tile is not at a zoom of the map")?
-        fits(!found.numbers.contains(place.key()), "a place has two tiles")?
         found.numbers.insert(place.key(), found.lanes[0].len())
-        found.note_place(place, settings.min)
         for lane in mut found.lanes { lane.push(rhumb_tile.Tile { place, layers: [] }) }
         let last = found.lanes[0].len() - 1
         let names: Vec<u64> = []
@@ -34,7 +30,6 @@ pub fn Tiles.sort(settings: Settings, words: rhumb_tile.Words, move tiles: Vec<r
         }
         fits(names.len() <= 4096, "a tile has more than 4,096 layers")?
     }
-    found.tops.sort_by { a, b => a.key().cmp(b.key()) }
     found
 }
 
@@ -43,38 +38,8 @@ priv fn Settings.lane_for(settings: Settings, name: str) -> u64 {
     0
 }
 
-/// Notes that there is something at a place, and so at all places above it.
-priv fn Tiles.note_place(mut tiles: Tiles, place: rhumb_tile.Place, min: u64) {
-    for up in 0..place.z - min + 1 {
-        let over = place.above(up)
-        if !tiles.places.insert(over.key()) { return }
-        if over.z == min { tiles.tops.push(over) }
-    }
-}
-
 /// The number of the tile at a place.
 pub fn Tiles.at(tiles: Tiles, place: rhumb_tile.Place) -> Option<u64> { tiles.numbers.get_cloned(place.key()) }
-
-/// One bit for each place below that has something at or under it.
-pub fn Tiles.below(tiles: Tiles, place: rhumb_tile.Place) -> u64 {
-    let some: u64 = 0
-    for q in 0..4 { if tiles.places.contains(place.below(q).key()) { some |= 1 << q } }
-    some
-}
-
-/// These places, and all places below them that have something at or under them, zoom by zoom down to `last`.
-pub fn Tiles.places_from(tiles: Tiles, starts: Vec<rhumb_tile.Place>, last: u64) -> Vec<rhumb_tile.Place> {
-    let places = starts.clone()
-    let at: u64 = 0
-    while at < places.len() {
-        let place = places[at]
-        at += 1
-        if place.z == last { continue }
-        let some = tiles.below(place)
-        for q in 0..4 { if some >> q & 1 == 1 { places.push(place.below(q)) } }
-    }
-    places
-}
 
 priv fn check_layer(layer: rhumb_tile.Layer, words: rhumb_tile.Words, languages: u64) fails { Unfit } {
     let features = layer.shapes.features.len()

@@ -1,20 +1,16 @@
 /// Tile ids: they tell two versions of a tile apart (section 4 of the spec).
 namespace rhumb_tile_writer
 
-/// An id for every tile, by number. It changes when anything in the tile does, also which half something is in.
-pub fn tile_ids(tiles: Tiles, words: rhumb_tile.Words) -> Vec<u32> {
-    let ids: Vec<u32> = []
-    for n in 0..tiles.lanes[0].len() {
-        let all: Vec<u8> = []
-        for lane in tiles.lanes {
-            push_bytes_of(mut all, lane[n].layers.len(), 4)
-            for layer in lane[n].layers { push_layer(mut all, layer, words) }
-        }
-        let hash = std.hash.blake3(all)
-        let id = hash[0].to_u32() | hash[1].to_u32() << 8 | hash[2].to_u32() << 16 | hash[3].to_u32() << 24
-        ids.push(if id == 0 { 1 } else { id })
+/// The id of a tile, by its number. It changes when anything in the tile does, also which half something is in.
+pub fn Tiles.id(tiles: Tiles, n: u64, words: rhumb_tile.Words) -> u32 {
+    let all: Vec<u8> = []
+    for lane in tiles.lanes {
+        push_bytes_of(mut all, lane[n].layers.len(), 4)
+        for layer in lane[n].layers { push_layer(mut all, layer, words) }
     }
-    ids
+    let hash = std.hash.blake3(all)
+    let id = hash[0].to_u32() | hash[1].to_u32() << 8 | hash[2].to_u32() << 16 | hash[3].to_u32() << 24
+    if id == 0 { 1 } else { id }
 }
 
 fn push_layer(mut out: Vec<u8>, layer: rhumb_tile.Layer, words: rhumb_tile.Words) {

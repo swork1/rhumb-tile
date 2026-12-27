@@ -134,11 +134,11 @@ test "the same tiles make the same file, and another tile another tile id" {
     let first = write_map(whole_with_languages(0, 2), one, some_tiles(0, 2, mut one))?
     assert first == write_map(whole_with_languages(0, 2), other, some_tiles(0, 2, mut other))?
     let settings = whole_with_languages(0, 2)
-    let ids = tile_ids(Tiles.sort(settings, one, some_tiles(0, 2, mut one))?, one)
+    let old = Tiles.sort(settings, one, some_tiles(0, 2, mut one))?
     let changed = some_tiles(0, 2, mut one)
     changed[1].layers[0].ids[0] += 1
-    let new_ids = tile_ids(Tiles.sort(settings, one, move changed)?, one)
-    assert ids[0] == new_ids[0] && ids[1] != new_ids[1] && ids[2] == new_ids[2]
+    let new = Tiles.sort(settings, one, move changed)?
+    assert [old.id(n, one) == new.id(n, one) for n in 0..3] == [true, false, true]
 }
 
 /// Why the writer refuses a map.

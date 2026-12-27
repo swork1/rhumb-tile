@@ -84,6 +84,29 @@ fn one_trail() -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
 - `source` says where a property goes: `.Drawing` for what the map is drawn from, `.Other` for the rest, or `.Language(n)` for language `n` in the settings.
 - Something that a file cannot hold gives an `Unfit` that says why.
 
+## Write a large map
+
+`write_map` needs all tiles and the finished file in memory. `MapMaker` takes one piece at a time, so your program can read tiles as they are needed, and save each piece right away:
+
+```blood
+fn large_map(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words) -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
+    let settings = rhumb_tile_writer.Settings.whole(0, 14)
+    let maker = rhumb_tile_writer.MapMaker.new(settings, places)?
+    for number in maker.to_count() {
+        maker.count(number, words, rhumb_tile_writer.Tiles.sort(settings, words, read_tiles(maker.needs(number)))?)?
+    }
+    for number in 0..maker.len() {
+        save(number, maker.pack(number, words, rhumb_tile_writer.Tiles.sort(settings, words, read_tiles(maker.needs(number)))?)?)
+    }
+    let finished = maker.finish()?
+    finished.start
+}
+```
+
+- `read_tiles` and `save` are yours. `places` are those of all tiles. The words can be new ones for every piece.
+- The first round learns the [tables](../SPEC.md#the-tables). In a map with more than 16,384 pieces it takes that many, spread over the map.
+- The file is `finished.start`, then the `drawing` of all pieces in the order of `finished.order`, then `other` of all of them, then `speech` of all of them.
+
 ## Settings
 
 | Setting | What it does |
@@ -116,6 +139,5 @@ fn update(move old: Vec<u8>, words: rhumb_tile.Words, move tiles: Vec<rhumb_tile
 
 ## What is not done yet
 
-- **Large maps:** for the writer, all tiles and the finished file must fit in memory.
 - **Long visits:** the reader keeps every tile it has read. To free that memory, open the map again.
 - **Map servers:** the reader takes parts of a file, not yet the [answers of a server](../SPEC.md#13-asking-a-server).

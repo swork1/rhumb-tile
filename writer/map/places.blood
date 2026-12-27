@@ -1,0 +1,80 @@
+/// Where a map has tiles. It is all that has to be known of every tile at once.
+namespace rhumb_tile_writer
+
+pub struct Places {
+    /// The places with a tile at each zoom from `min` on, by [[rhumb_tile.Place.key]], going up.
+    tiles: Vec<Vec<u64>>,
+    /// The same for places with a tile at or under them.
+    filled: Vec<Vec<u64>>,
+    min: u64,
+}
+
+/// `tiles` are the places of all tiles of the map, in any order.
+pub fn Places.of(settings: Settings, tiles: Vec<rhumb_tile.Place>) -> Places fails { Unfit } {
+    let found = Places { tiles: [], filled: [], min: settings.min }
+    for _ in settings.min..settings.max + 1 { found.tiles.push([]) }
+    for place in tiles {
+        fits(place.is_real() && place.z >= settings.min && place.z <= settings.max, "a tile is not at a zoom of the map")?
+        found.tiles[place.z - settings.min].push(place.key())
+    }
+    for keys in mut found.tiles {
+        keys.sort()
+        for i in 1..keys.len() { fits(keys[i - 1] != keys[i], "a place has two tiles")? }
+    }
+    found.filled = found.tiles.clone()
+    for back in 1..found.filled.len() {
+        let over = found.filled.len() - 1 - back
+        let parents: Vec<u64> = []
+        for key in found.filled[over + 1] {
+            let parent = key >> 2
+            if parents.len() == 0 || parents[parents.len() - 1] != parent { parents.push(parent) }
+        }
+        found.filled[over].append_copy(parents)
+        found.filled[over].sort()
+        found.filled[over].dedup()
+    }
+    found
+}
+
+/// Whether there is a tile at this place.
+pub fn Places.has_tile(places: Places, place: rhumb_tile.Place) -> bool { holds(places.tiles, places.min, place) }
+
+priv fn holds(levels: Vec<Vec<u64>>, min: u64, place: rhumb_tile.Place) -> bool {
+    if place.z < min || place.z - min >= levels.len() { return false }
+    let _ = levels[place.z - min].binary_search(place.key()) catch { NotFound => return false }
+    true
+}
+
+/// The places at a zoom that have a tile at or under them, in order.
+pub fn Places.at_zoom(places: Places, z: u64) -> Vec<rhumb_tile.Place> { [place_of(key) for key in places.filled[z - places.min]] }
+
+/// One bit for each place below that has something at or under it.
+pub fn Places.below(places: Places, place: rhumb_tile.Place) -> u64 {
+    let some: u64 = 0
+    for q in 0..4 { if holds(places.filled, places.min, place.below(q)) { some |= 1 << q } }
+    some
+}
+
+/// This place, and all places below it that have something at or under them, zoom by zoom down to `last`.
+pub fn Places.under(places: Places, top: rhumb_tile.Place, last: u64) -> Vec<rhumb_tile.Place> {
+    let found: Vec<rhumb_tile.Place> = [top]
+    let at: u64 = 0
+    while at < found.len() {
+        let place = found[at]
+        at += 1
+        if place.z == last { continue }
+        let some = places.below(place)
+        for q in 0..4 { if some >> q & 1 == 1 { found.push(place.below(q)) } }
+    }
+    found
+}
+
+/// The place with this key.
+pub fn place_of(key: u64) -> rhumb_tile.Place {
+    let place = rhumb_tile.Place { z: (rhumb_tile.bits(key) - 1) / 2, x: 0, y: 0 }
+    for i in 0..place.z {
+        place.x |= (key >> (2 * i) & 1) << i
+        place.y |= (key >> (2 * i + 1) & 1) << i
+    }
+    place
+}

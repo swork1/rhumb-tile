@@ -1,0 +1,62 @@
+namespace rhumb_tile_writer
+
+/// The bytes of a map that is made piece by piece, with only the tiles that each piece needs.
+fn made_in_pieces(settings: Settings, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>) -> Vec<u8> fails { Unfit } {
+    let maker = MapMaker.new(settings, [t.place for t in tiles])?
+    for number in maker.to_count() { maker.count(number, words, needed(maker, number, settings, words, tiles)?)? }
+    let packed: Vec<PackedPiece> = []
+    for number in 0..maker.len() { packed.push(maker.pack(number, words, needed(maker, number, settings, words, tiles)?)?) }
+    let Finished { start, order } = maker.finish()?
+    for number in order { start.push_bytes(packed[number].drawing) }
+    for number in order { start.push_bytes(packed[number].other) }
+    for number in order { start.push_bytes(packed[number].speech) }
+    start
+}
+
+fn needed(maker: MapMaker, number: u64, settings: Settings, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>) -> Tiles fails { Unfit } {
+    let some: Vec<rhumb_tile.Tile> = []
+    for place in maker.needs(number) { for t in tiles { if t.place == place { some.push(t.clone()) } } }
+    Tiles.sort(settings, words, move some)?
+}
+
+test "a map made piece by piece is the same file" {
+    let words = rhumb_tile.Words.new()
+    let tiles = some_tiles(0, 4, mut words)
+    let settings = whole_with_languages(0, 4)
+    assert made_in_pieces(settings, words, tiles)? == write_map(settings, words, tiles.clone())?
+    // Zoom 1 is in two pieces, and the last band has three zooms.
+    settings.landing = [0, 1]
+    settings.fresh = []
+    settings.lanes = 2
+    settings.lane_of = [LayerLane { layer: "water", lane: 1 }]
+    assert made_in_pieces(settings, words, tiles)? == write_map(settings, words, tiles.clone())?
+}
+
+test "a piece that is left out or comes twice is refused" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 0)
+    let place = rhumb_tile.Place { z: 0, x: 0, y: 0 }
+    let maker = MapMaker.new(settings, [place])?
+    let tiles = Tiles.sort(settings, words, [one_tile(place, 1, mut words)])?
+    assert (try maker.pack(0, words, tiles)).err() == .Some(Unfit { why: "some pieces are not counted yet" })
+    assert (try maker.count(0, words, Tiles.sort(settings, words, [])?)).err() == .Some(Unfit { why: "a tile that a piece needs is missing" })
+    maker.count(0, words, tiles)?
+    assert (try maker.count(0, words, tiles)).err() == .Some(Unfit { why: "a piece is counted that need not be" })
+    assert (try maker.finish()).err() == .Some(Unfit { why: "some pieces are not packed yet" })
+    let _ = maker.pack(0, words, tiles)?
+    assert (try maker.pack(0, words, tiles)).err() == .Some(Unfit { why: "a piece is packed twice" })
+}
+
+test "the tables of a large map are learned from pieces all over it" {
+    let places: Vec<rhumb_tile.Place> = []
+    for n in 0u64..1 << 16 { places.push(rhumb_tile.Place { z: 8, x: n % 256, y: n >> 8 }) }
+    let some = MapMaker.new(Settings.whole(8, 8), places)?.to_count()
+    assert some.len() == LEARN_FROM && some[0] == 0 && some[1] == 4 && some[LEARN_FROM - 1] == 65532
+}
+
+test "a place is found again from its key" {
+    for (z, x, y) in [(0u64, 0u64, 0u64), (1, 1, 0), (5, 19, 30), (24, 16777215, 1)] {
+        let place = rhumb_tile.Place { z, x, y }
+        assert place_of(place.key()) == place
+    }
+}

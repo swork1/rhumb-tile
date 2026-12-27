@@ -65,10 +65,8 @@ priv fn check_all(folder: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails
 /// The names of the maps right in a folder, sorted.
 priv fn maps_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = []
-    for entry in std.fs_ops.walk_dir(folder)? {
-        if entry.depth > 1 { continue }
-        let file = std.path.file_name(entry.path) ?? ""
-        if (try file.strip_suffix(".rhumb")).ok() is .Some(name) { names.push(name) }
+    for entry in std.sys.Fs.list(folder)? {
+        if (try entry.name.strip_suffix(".rhumb")).ok() is .Some(name) { names.push(name) }
     }
     names.sort()
     names

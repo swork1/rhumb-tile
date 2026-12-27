@@ -132,7 +132,8 @@ pub fn first_spot(file: MapFile, mut words: Words, piece: Piece, at: Range) -> S
     let _ = b.skip(if sizes.packed == 0 { sizes.plain } else { sizes.packed })?
     let _ = b.skip(shapes_head.length)?
     let facts_at = b.skip(facts_head.length)?
-    read_spot(mut Stream.start(move facts_head, file.tables.properties, bytes[facts_at.start..facts_at.end], 1)?, file.about, piece.place)?
+    let facts = Stream.start(move facts_head, file.tables.properties, bytes[facts_at.start..facts_at.end], 1)?
+    read_spot(mut facts, file.about, piece.place)?
 }
 
 /// What a tile says about its layers, before their shapes.

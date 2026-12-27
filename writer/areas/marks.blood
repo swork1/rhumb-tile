@@ -1,25 +1,42 @@
 /// Writes the fold marks of areas (section 7 of the spec).
 namespace rhumb_tile_writer
 
-/// Cuts all shapes of an area into triangles. Gives how many stops they have, less two for each shape.
-pub fn ShapeWriter.fold_area(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, parts: rhumb_tile.Run) fails { Unfit } {
+/// The fold marks of an area, and how many triangles they are for.
+pub struct FoldedArea {
+    pub symbols: Symbols,
+    pub triangles: u64,
+}
+
+/// Cuts all areas of a layer into triangles.
+pub fn fold_areas(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>) -> Vec<FoldedArea> fails { Unfit } {
+    let folded: Vec<FoldedArea> = []
+    for feature in shapes.features {
+        if feature.kind != rhumb_tile.AREA { continue }
+        let area = FoldedArea { symbols: Symbols.new(), triangles: 0 }
+        area.fold(shapes, roles, feature.parts)?
+        folded.push(area)
+    }
+    folded
+}
+
+priv fn FoldedArea.fold(mut area: FoldedArea, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, parts: rhumb_tile.Run) fails { Unfit } {
     let shape = Shape { points: [], rings: [] }
     for i in parts.start..parts.end {
         if roles[i] == .LeftOut { continue }
         if roles[i] == .Outline && shape.rings.len() > 0 {
-            w.fold_shape(shape)?
+            area.fold_shape(shape)?
             shape = Shape { points: [], rings: [] }
         }
         let start = shape.points.len()
         for p in shapes.points_of(shapes.parts[i]) { shape.points.push(p) }
         shape.rings.push(rhumb_tile.Run { start, end: shape.points.len() })
     }
-    if shape.rings.len() > 0 { w.fold_shape(shape)? }
+    if shape.rings.len() > 0 { area.fold_shape(shape)? }
 }
 
-priv fn ShapeWriter.fold_shape(mut w: ShapeWriter, shape: Shape) fails { Unfit } {
+priv fn FoldedArea.fold_shape(mut area: FoldedArea, shape: Shape) fails { Unfit } {
     let .Some(folds) = Folds.of(shape)? else {
-        w.out.sym(28, 1)
+        area.symbols.sym(28, 1)
         return
     }
     let how: u64 = 0
@@ -29,9 +46,9 @@ priv fn ShapeWriter.fold_shape(mut w: ShapeWriter, shape: Shape) fails { Unfit }
         said = marks(shape, folds, true)?
     }
     let .Some(tokens) = said else { fail Unfit { why: CANNOT_FOLD.clone() } }
-    w.out.sym(28, how)
-    for each in tokens { w.out.num(each.0, each.1)? }
-    w.head.triangles += folds.triangles.len()
+    area.symbols.sym(28, how)
+    for each in tokens { area.symbols.num(each.0, each.1)? }
+    area.triangles += folds.triangles.len()
 }
 
 /// The walk as a list of contexts and numbers. When it is not `broken`, every triangle must turn the right way

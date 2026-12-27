@@ -13,6 +13,8 @@ pub struct Odds {
     starts: Vec<u64>,
     /// What each symbol costs, in bits.
     prices: Vec<f64>,
+    /// The same by symbol: what the first one costs in each table, then what the second one does, and so on.
+    by_symbol: Vec<f64>,
 }
 
 pub fn Odds.new(move odds: Vec<u64>) -> Odds {
@@ -26,7 +28,11 @@ pub fn Odds.new(move odds: Vec<u64>) -> Odds {
         let rare = i / 256 * 256 + RARE
         prices.push(if odds[i] > 0 && i != rare { bits_for(odds[i]) } else { bits_for(odds[rare]) + RARE_BITS })
     }
-    Odds { odds, starts, prices }
+    let by_symbol: Vec<f64> = Vec.with_capacity(prices.len())
+    for symbol in 0..256 {
+        for table in 0..prices.len() / 256 { by_symbol.push(prices[table * 256 + symbol]) }
+    }
+    Odds { odds, starts, prices, by_symbol }
 }
 
 /// The odds from the slots of a reader.

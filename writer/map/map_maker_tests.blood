@@ -41,9 +41,11 @@ test "a piece that is left out or comes twice is refused" {
     assert (try maker.pack(0, words, tiles)).err() == .Some(Unfit { why: "some pieces are not counted yet" })
     assert (try maker.count(0, words, Tiles.sort(settings, words, [])?)).err() == .Some(Unfit { why: "a tile that a piece needs is missing" })
     maker.count(0, words, tiles)?
+    // It is kept, so packing it takes no tiles.
+    assert maker.needs(0).len() == 0
     assert (try maker.count(0, words, tiles)).err() == .Some(Unfit { why: "a piece is counted that need not be" })
     assert (try maker.finish()).err() == .Some(Unfit { why: "some pieces are not packed yet" })
-    let _ = maker.pack(0, words, tiles)?
+    let _ = maker.pack(0, words, Tiles.sort(settings, words, [])?)?
     assert (try maker.pack(0, words, tiles)).err() == .Some(Unfit { why: "a piece is packed twice" })
 }
 

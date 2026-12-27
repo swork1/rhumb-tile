@@ -4,6 +4,9 @@ namespace rhumb_tile_writer
 /// With more pieces than this, the tables are learned from this many, spread over the map.
 const LEARN_FROM: u64 = 16384
 
+/// How many bytes of counted pieces are kept, so that they need not be gathered again to pack them.
+const KEEP_MOST: u64 = 1 << 26
+
 /// A map being made. First [[MapMaker.count]] every piece that [[MapMaker.to_count]] names, then
 /// [[MapMaker.pack]] every piece from 0 to [[MapMaker.len]], and at the end [[MapMaker.finish]].
 pub struct MapMaker {
@@ -13,6 +16,9 @@ pub struct MapMaker {
     /// How long the parts of each piece are, once it is packed.
     sizes: Sizes,
     counts: Counts,
+    /// The counted pieces that are ready to be packed, by number, and how many more bytes of them can be kept.
+    kept: Map<u64, ReadyPiece>,
+    room: u64,
     /// How many pieces still have to be counted, and packed.
     uncounted: u64,
     unpacked: u64,
@@ -42,7 +48,7 @@ pub fn MapMaker.new(settings: Settings, places: Vec<rhumb_tile.Place>) -> MapMak
     }
     sizes.list = Vec.filled(sizes.keys.len(), [0; 3])
     let maker = MapMaker {
-        settings: settings.clone(), about, places: found, counts: Counts.new(), uncounted: 0, unpacked: sizes.keys.len(), sizes, learned: .None, tables: [],
+        settings: settings.clone(), about, places: found, counts: Counts.new(), kept: Map.new(), room: KEEP_MOST, uncounted: 0, unpacked: sizes.keys.len(), sizes, learned: .None, tables: [],
     }
     if settings.before is .Some(before) {
         let (learned, tables) = kept_tables(before)?
@@ -69,8 +75,10 @@ priv fn MapMaker.piece(maker: MapMaker, number: u64) -> rhumb_tile.Piece {
     rhumb_tile.Piece { place: place_of(key >> 1), grows: key & 1 == 1 }
 }
 
-/// The places of the tiles that a piece is made from. With every zoom stored whole, that is one at most.
+/// The places of the tiles that a piece is still to be made from: none once it is counted and kept. With every zoom
+/// stored whole, that is one at most.
 pub fn MapMaker.needs(maker: MapMaker, number: u64) -> Vec<rhumb_tile.Place> {
+    if maker.kept.contains(number) { return [] }
     let piece = maker.piece(number)
     let found = maker.places.under(piece.place, rhumb_tile.last_zoom(maker.about, piece))
     if piece.grows { found.push(piece.place.above(1)) }
@@ -81,17 +89,27 @@ pub fn MapMaker.needs(maker: MapMaker, number: u64) -> Vec<rhumb_tile.Place> {
 /// Counts what is in a piece. `tiles` has at least the ones it [[MapMaker.needs]].
 pub fn MapMaker.count(mut maker: MapMaker, number: u64, words: rhumb_tile.Words, tiles: Tiles) fails { Unfit } {
     fits(maker.uncounted > 0, "a piece is counted that need not be")?
-    maker.gather(number, words, tiles)?.count(mut maker.counts)
+    let streams = maker.gather(number, words, tiles)?
+    streams.count(mut maker.counts)
     maker.uncounted -= 1
+    if maker.room == 0 { return }
+    let ready = (move streams).ready(words)?
+    let size = ready.size()
+    if size > maker.room {
+        maker.room = 0
+        return
+    }
+    maker.room -= size
+    maker.kept.insert(number, ready)
 }
 
-/// The bytes of a piece. `tiles` is the same as for [[MapMaker.count]].
+/// The bytes of a piece. `tiles` has at least the ones it [[MapMaker.needs]] now.
 pub fn MapMaker.pack(mut maker: MapMaker, number: u64, words: rhumb_tile.Words, tiles: Tiles) -> PackedPiece fails { Unfit } {
     maker.learn()?
     fits(maker.sizes.list[number][0] == 0, "a piece is packed twice")?
-    let streams = maker.gather(number, words, tiles)?
+    let ready = maker.kept.remove(number) ?? maker.gather(number, words, tiles)?.ready(words)?
     let .Some(learned) = maker.learned else { fail Unfit { why: "there are no tables" } }
-    let piece = streams.pack(learned, words, maker.settings.languages.len() > 0)?
+    let piece = ready.pack(learned, maker.settings.languages.len() > 0)?
     maker.sizes.list[number] = [piece.drawing.len(), piece.other.len(), piece.speech.len()]
     maker.unpacked -= 1
     piece

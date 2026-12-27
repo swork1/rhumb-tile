@@ -34,10 +34,12 @@ pub fn write_shapes(shapes: rhumb_tile.Shapes, extent: i64, follows: Follows) ->
     let head = head_of(shapes, extent)?
     head.grows = follows.above.parts.len() > 0
     let roles = roles_of(shapes)
-    let plain = write_with(shapes, roles, head, follows)?
+    let folded = fold_areas(shapes, roles)?
+    for each in folded { head.triangles += each.triangles }
+    let plain = write_with(shapes, roles, folded, head, follows)?
     if !shapes.features.any({ f => f.kind > rhumb_tile.POINT }) { return plain }
     head.repeats = true
-    let repeats = write_with(shapes, roles, head, follows)?
+    let repeats = write_with(shapes, roles, folded, head, follows)?
     if repeats.symbols.rough_bits() * REPEATS_PAY < plain.symbols.rough_bits() { repeats } else { plain }
 }
 
@@ -85,13 +87,20 @@ priv fn check_lists(shapes: rhumb_tile.Shapes) fails { Unfit } {
     fits(point == shapes.points.len(), "the points are not in order")?
 }
 
-priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, head: rhumb_tile.Head, follows: Follows) -> WrittenShapes fails { Unfit } {
+priv fn write_with(shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, folded: Vec<FoldedArea>, head: rhumb_tile.Head, follows: Follows) -> WrittenShapes fails { Unfit } {
     let origin = rhumb_tile.Point { x: 0, y: 0 }
     let w = ShapeWriter {
         head, out: Symbols.new(), kind: 0, length_class: 0, start_class: 9, path: 0, at: origin, sent: Map.new(),
         last_followed: -1, followed: 0, parents: [],
     }
-    for feature in shapes.features { w.feature(shapes, roles, follows, feature)? }
+    let areas: u64 = 0
+    for feature in shapes.features {
+        w.feature(shapes, roles, follows, feature)?
+        if feature.kind == rhumb_tile.AREA {
+            w.out.append(folded[areas].symbols)
+            areas += 1
+        }
+    }
     WrittenShapes { head: w.head, symbols: w.out, parents: w.parents }
 }
 
@@ -107,7 +116,6 @@ priv fn ShapeWriter.feature(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles
         w.length_class = std.num.min(3, rhumb_tile.bits(length) / 2)
     }
     for i in feature.parts.start..feature.parts.end { w.part(shapes, follows, i)? }
-    if w.kind == rhumb_tile.AREA { w.fold_area(shapes, roles, feature.parts)? }
 }
 
 priv fn ShapeWriter.roles(mut w: ShapeWriter, shapes: rhumb_tile.Shapes, roles: Vec<rhumb_tile.Role>, feature: rhumb_tile.Feature) {

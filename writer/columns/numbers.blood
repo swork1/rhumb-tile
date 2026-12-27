@@ -33,7 +33,8 @@ pub fn as_decimals(values: Vec<f64>) -> Option<Sent> fails { Unfit } {
         last = v
     }
     let (alone_bits, steps_bits) = (alone.rough_bits(), steps.rough_bits())
-    let style: u64 = if alone_bits <= steps_bits { 7 } else { 8 }
+    // Rounding must not decide when both take the same.
+    let style: u64 = if alone_bits <= steps_bits + 0.001 { 7 } else { 8 }
     let out = Symbols.new()
     out.sym(256, style)
     out.sym(258, zeros)
@@ -74,13 +75,14 @@ pub fn as_exact(values: Vec<f64>, reaches: Vec<rhumb_tile.Reach>) -> Sent {
 /// the tile cuts only count when there are no others.
 priv fn usual_factor(values: Vec<f64>, reaches: Vec<rhumb_tile.Reach>) -> Option<f64> {
     for cut in [false, true] {
-        let all: Vec<f64> = []
+        // Numbers above 0 go up like their bits.
+        let all: Vec<u64> = []
         for i in 0..values.len() {
-            if values[i] > 0.0 && (cut || !reaches[i].cut) { all.push(values[i] / reaches[i].length) }
+            if values[i] > 0.0 && (cut || !reaches[i].cut) { all.push((values[i] / reaches[i].length).to_bits()) }
         }
         if all.len() == 0 { continue }
-        all.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
-        let factor = std.f64.from_bits(all[all.len() / 2].to_bits() >> 40 << 40)
+        all.sort()
+        let factor = std.f64.from_bits(all[all.len() / 2] >> 40 << 40)
         return if factor > 0.0 && factor.is_finite() { .Some(factor) } else { .None }
     }
     .None

@@ -11,6 +11,9 @@ pub struct Spot {
     pub tile: Option<u64>,
 }
 
+/// The places below that have a tile at or under them.
+pub fn Spot.below(spot: Spot) -> Vec<Place> { [spot.place.below(q) for q in 0..4 if spot.some >> q & 1 == 1] }
+
 pub struct Lane {
     pub spots: Vec<Spot>,
     pub tiles: Vec<Tile>,

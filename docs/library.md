@@ -53,7 +53,7 @@ fn load(mut map: rhumb_tile.Map, place: rhumb_tile.Place) -> Option<u64> fails {
 - `download` is yours: it gets those bytes of the file, for example with a range request. Everything in one list can be downloaded at the same time.
 - Open the map with `rhumb_tile.Map.open_start(start)`. The first 16 KB are usually enough. `rhumb_tile.FileHead.read(start)?.tables.end` says how many bytes it takes at least.
 - `map.wanted` says which parts to read, at first everything. `map.wanted = rhumb_tile.Wanted.drawing()` reads only what the map is drawn from. Later, set `map.wanted.other = true` for the other properties and the ids, or `map.wanted.languages = [1]` for one language, and load the tile again: only what it lacks is needed.
-- `map.places` reads the whole map, so it does not work this way.
+- `map.places` reads the whole map, so it does not work this way. To find the tiles, start from `map.file.first_places()`, which is ready once `needs` is empty for any place. `map.spot(place, .Landing)` says whether a place has a tile, and its `below()` gives the places to go on with. Set `map.wanted` to `Wanted.drawing()` for this.
 
 ## Write a map
 

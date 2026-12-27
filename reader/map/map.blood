@@ -58,8 +58,17 @@ pub fn Map.tile(mut map: Map, place: Place, way: Way) -> Option<u64> fails { Bad
 /// The lanes of a piece that was read. A tile is its layers in each lane, one lane after another.
 pub fn Map.lanes(map: Map, number: u64) -> [Lane] { map.pieces[number].lanes }
 
+/// What there is at a place: whether it has a tile, and which places below have something. `.None` when nothing is at
+/// or under it. This reads no more than the drawing halves; [[Map.needs]] says which when `wanted` is only those.
+pub fn Map.spot(mut map: Map, place: Place, way: Way) -> Option<Spot> fails { Bad } {
+    if !map.can_have(place) { return .None }
+    let piece = home(map.file.about, place, way)
+    let .Some(number) = map.piece(piece, way, Wanted.drawing())? else { return .None }
+    map.pieces[number].lanes[0].spot(place)
+}
+
 /// Every place that has a tile at or under it, from the first zoom down. This reads the drawing halves of the
-/// whole map, so all of it must be there.
+/// whole map, so all of it must be there. [[Map.spot]] goes down the map in parts.
 pub fn Map.places(mut map: Map, way: Way) -> Vec<Place> fails { Bad } {
     let places = map.file.first_places()?
     let at: u64 = 0
@@ -67,10 +76,8 @@ pub fn Map.places(mut map: Map, way: Way) -> Vec<Place> fails { Bad } {
         let place = places[at]
         at += 1
         if place.z == map.file.about.max { continue }
-        let piece = home(map.file.about, place, way)
-        let number = map.piece(piece, way, Wanted.drawing())? ?? fail Bad { why: "a place is missing" }
-        let first = map.pieces[number].lanes[0].spot(place) ?? fail Bad { why: "a place is missing" }
-        for q in 0..4 { if first.some >> q & 1 == 1 { places.push(place.below(q)) } }
+        let spot = map.spot(place, way)? ?? fail Bad { why: "a place is missing" }
+        for below in spot.below() { places.push(below) }
     }
     places
 }

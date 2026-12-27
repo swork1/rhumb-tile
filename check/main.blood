@@ -94,7 +94,7 @@ priv struct Found {
 
 /// Reads every tile both ways, and compares them with the answers.
 priv fn check_sample(bytes: [u8], right: RightTiles) -> Found fails { rhumb_tile.Bad } {
-    let map = rhumb_tile.Map.open(bytes)?
+    let map = rhumb_tile.Map.open(bytes.to_vec())?
     let areas: u64 = 0
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
         let tiles: u64 = 0
@@ -160,7 +160,7 @@ pub fn refusal(bytes: [u8]) -> Option<str> {
 }
 
 priv fn read_everything(bytes: [u8]) fails { rhumb_tile.Bad } {
-    let map = rhumb_tile.Map.open(bytes)?
+    let map = rhumb_tile.Map.open(bytes.to_vec())?
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
         for place in map.places(way)? { let _ = map.tile(place, way)? }
     }

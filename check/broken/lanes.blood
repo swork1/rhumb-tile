@@ -44,7 +44,7 @@ priv struct LanePieces {
 }
 
 priv fn LanePieces.of(bytes: Vec<u8>) -> LanePieces fails { rhumb_tile.Bad } {
-    let file = rhumb_tile.MapFile.open(bytes)?
+    let file = rhumb_tile.MapFile.open(bytes.clone())?
     let found = LanePieces { file: FileParts.of(bytes), pieces: [] }
     let places: Vec<(u64, u64, u64)> = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1), (2, 0, 2)]
     for (z, x, y) in places {

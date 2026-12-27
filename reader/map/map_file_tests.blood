@@ -30,7 +30,7 @@ fn tiny() -> Vec<u8> {
 
 fn opens(bytes: [u8]) -> bool {
     try {
-        let _ = MapFile.open(bytes)?
+        let _ = MapFile.open(bytes.to_vec())?
         true
     } catch { Bad { .. } => false }
 }

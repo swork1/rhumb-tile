@@ -4,7 +4,7 @@ namespace check_samples
 /// Reads every tile both ways from the start of the file and the parts that the map asks for: first only what it
 /// takes to draw, then the rest. Gives what is wrong, if anything.
 pub fn check_in_parts(bytes: [u8], right: RightTiles) -> Option<str> fails { rhumb_tile.Bad } {
-    let all = rhumb_tile.Map.open(bytes)?
+    let all = rhumb_tile.Map.open(bytes.to_vec())?
     let start = rhumb_tile.FileHead.read(bytes)?.tables.end
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
         let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?

@@ -30,9 +30,7 @@ priv struct Given {
 }
 
 pub struct MapFile {
-    /// The whole file, or nothing if it comes in parts.
-    bytes: [u8],
-    /// The start of a file that comes in parts, and its other parts until they are read.
+    /// The whole file or its start, then other parts until they are read.
     given: Vec<Given>,
     pub about: Description,
     pub tables: Tables,
@@ -47,13 +45,12 @@ pub struct MapFile {
 }
 
 /// Opens the whole file.
-pub fn MapFile.open(bytes: [u8]) -> MapFile fails { Bad } {
-    let head = FileHead.read(bytes)?
-    need(head.other.end <= bytes.len(), "file ends early")?
-    let about = Description.read(bytes[head.description.start..head.description.end])?
-    let tables = Tables.read(bytes[head.tables.start..head.tables.end])?
-    let file = MapFile { bytes, about, tables, given: [], tops: .None, pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head, end: bytes.len() }
-    need(file.about.languages.len() > 0 || head.other.end == bytes.len(), "bytes after the other halves")?
+pub fn MapFile.open(move bytes: Vec<u8>) -> MapFile fails { Bad } {
+    let size = bytes.len()
+    let file = MapFile.open_start(move bytes)?
+    file.end = size
+    need(file.head.other.end <= size, "file ends early")?
+    need(file.about.languages.len() > 0 || file.head.other.end == size, "bytes after the other halves")?
     let _ = file.missing_root()?
     file
 }
@@ -65,17 +62,16 @@ pub fn MapFile.open_start(move start: Vec<u8>) -> MapFile fails { Bad } {
     let about = Description.read(start[head.description.start..head.description.end])?
     let tables = Tables.read(start[head.tables.start..head.tables.end])?
     let given: Vec<Given> = [Given { at: Range { start: 0, end: start.len() }, bytes: start }]
-    MapFile { bytes: [], about, tables, given, tops: .None, pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head, end: NO_END }
+    MapFile { given, about, tables, tops: .None, pieces: std.BTreeMap.new(), pages: std.BTreeMap.new(), head, end: NO_END }
 }
 
 /// Whether a part of the file is here.
 pub fn MapFile.has(file: MapFile, at: Range) -> bool {
-    at.end <= file.bytes.len() || file.given.any({ g => g.at.start <= at.start && at.end <= g.at.end })
+    file.given.any({ g => g.at.start <= at.start && at.end <= g.at.end })
 }
 
 /// The bytes of a part of the file.
 pub fn MapFile.part(file: MapFile, at: Range) -> [u8] from { file } fails { Bad } {
-    if at.end <= file.bytes.len() { return file.bytes[at.start..at.end] }
     for g in file.given {
         if g.at.start <= at.start && at.end <= g.at.end { return g.bytes[at.start - g.at.start..at.end - g.at.start] }
     }

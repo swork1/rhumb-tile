@@ -15,7 +15,7 @@ pub struct RightLayer {
 
 pub struct RightFeature {
     pub kind: u64,
-    pub id: u64,
+    pub id: Option<u64>,
     pub parts: Vec<RightPart>,
     /// Twice the size of all triangles together, when the answers say so.
     pub fill: Option<u64>,
@@ -85,7 +85,10 @@ priv fn json_feature(v: std.json.Value) -> RightFeature fails { BadAnswer } {
     let .Object { keys, values } = member(v, "properties")? else { fail BadAnswer { why: "properties are not an object" } }
     let properties: Vec<Property> = []
     for i in 0..keys.len() { properties.push(Property { name: keys.get(i).clone(), value: json_value(values.get(i))? }) }
-    let id = (try std.num.parse_u64(text(member(v, "id")?)?)).ok() ?? fail BadAnswer { why: "an id is not a number" }
+    let id: Option<u64> = .None
+    if v.get_view("id") is .Some(given) {
+        id = .Some((try std.num.parse_u64(text(given)?)).ok() ?? fail BadAnswer { why: "an id is not a number" })
+    }
     let fill: Option<u64> = .None
     if v.get_view("fill") is .Some(size) { fill = size.as_u64() }
     RightFeature { kind: number(v, "type")?, id, parts, fill, properties }

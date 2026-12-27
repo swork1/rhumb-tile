@@ -32,8 +32,8 @@ pub struct Layer {
     pub version: u64,
     pub grows: bool,
     pub shapes: Shapes,
-    /// One for each feature; 0 is no id.
-    pub ids: Vec<u64>,
+    /// One for each feature.
+    pub ids: Vec<Option<u64>>,
     pub columns: Vec<Columns>,
 }
 

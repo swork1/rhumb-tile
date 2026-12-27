@@ -17,10 +17,10 @@ pub fn read_stays(mut s: Stream, context: u64, features: Vec<Feature>) -> Vec<Op
 }
 
 /// `above` are the ids of the layer above, when this layer grows.
-pub fn read_ids(mut s: Stream, features: Vec<Feature>, above: [u64]) -> Vec<u64> fails { Bad } {
-    if s.pick(257, 1)? == 0 { return Vec.filled(features.len(), 0) }
+pub fn read_ids(mut s: Stream, features: Vec<Feature>, above: [Option<u64>]) -> Vec<Option<u64>> fails { Bad } {
+    if s.pick(257, 1)? == 0 { return Vec.filled(features.len(), .None) }
     let stays = read_stays(mut s, 273, features)?
-    let ids: Vec<u64> = []
+    let ids: Vec<Option<u64>> = []
     let total: i64 = 0
     let digit: u64 = 0
     for stay in stays {
@@ -28,16 +28,20 @@ pub fn read_ids(mut s: Stream, features: Vec<Feature>, above: [u64]) -> Vec<u64>
             ids.push(above[parent])
             continue
         }
-        let e = s.pick(240 + digit, 10)?
+        let e = s.pick(240 + digit, 11)?
+        if e == 11 {
+            ids.push(.None)
+            continue
+        }
         if e == 10 {
-            ids.push(s.plain(64)?)
+            ids.push(.Some(s.plain(64)?))
             continue
         }
         digit = e
         total += s.zig(230)?
         need(total >= 0, "id out of range")?
         let id = (try total.to_u64().checked_mul(10)).ok() ?? fail Bad { why: "id out of range" }
-        ids.push((try id.checked_add(e)).ok() ?? fail Bad { why: "id out of range" })
+        ids.push(.Some((try id.checked_add(e)).ok() ?? fail Bad { why: "id out of range" }))
     }
     ids
 }

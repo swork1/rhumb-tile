@@ -27,6 +27,10 @@ pub struct Settings {
     pub tables_id: bool = true,
     pub name: Option<str> = .None,
     pub credit: Option<str> = .None,
+    /// The edges of the map. Without them, they are those of the tiles at the last zoom that has any.
+    pub bounds: Option<rhumb_tile.Bounds> = .None,
+    /// Where a viewer starts. Without it, that is the middle of the map, at the first zoom.
+    pub center: Option<rhumb_tile.Center> = .None,
 }
 
 /// For an online map: every zoom is stored whole, so that a viewer gets only what it asks for.
@@ -56,6 +60,8 @@ pub fn Settings.describe(settings: Settings, splits: Vec<u64>, id: Option<str>, 
     push_key(mut out, "splits", list(splits))
     if settings.fresh.len() > 0 { push_key(mut out, "fresh", list(settings.fresh)) }
     push_key(mut out, "lanes", "${settings.lanes}")
+    if settings.bounds is .Some(b) { push_key(mut out, "bounds", "[${b.west},${b.south},${b.east},${b.north}]") }
+    if settings.center is .Some(c) { push_key(mut out, "center", "[${c.lon},${c.lat},${c.zoom}]") }
     if settings.languages.len() > 0 { push_key(mut out, "languages", std.json.encode<Vec<str>>(settings.languages)) }
     if id is .Some(tables) { push_key(mut out, "tables", std.json.encode<str>(tables)) }
     if means is .Some(m) { push_key(mut out, "mean", "{\"a\":${list(m.landing)},\"g\":${list(m.growth)}}") }

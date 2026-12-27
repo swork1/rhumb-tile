@@ -19,7 +19,7 @@ The zip files hold the tiles these maps were made from, as Mapbox Vector Tiles n
 One object: place (`z-x-y`) to a list of layers. A layer has `name`, `extent`, `version` and `features`. A feature has:
 
 - `type`, 0 to 3;
-- `id`, as text, because JSON numbers cannot hold every id;
+- `id`, as text, because JSON numbers cannot hold every id. It is left out when the feature has none;
 - `parts`, a list of lists of points;
 - `closed`, for each part whether it is a closed ring. The closing point is not repeated;
 - `fill`, for areas: twice the size of all triangles together, left-out ones not counted;

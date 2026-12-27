@@ -28,8 +28,8 @@ pub fn write_stays(mut out: Symbols, context: u64, same: Vec<Option<bool>>, leas
 }
 
 /// `above` are the ids of the layer above, and `parents` the features there that these go on from.
-pub fn write_ids(mut out: Symbols, ids: Vec<u64>, parents: Vec<Option<u64>>, above: [u64]) fails { Unfit } {
-    if !ids.any({ id => id > 0 }) {
+pub fn write_ids(mut out: Symbols, ids: Vec<Option<u64>>, parents: Vec<Option<u64>>, above: [Option<u64>]) fails { Unfit } {
+    if !ids.any({ id => id is .Some(_) }) {
         out.sym(257, 0)
         return
     }
@@ -41,14 +41,18 @@ pub fn write_ids(mut out: Symbols, ids: Vec<u64>, parents: Vec<Option<u64>>, abo
     let digit: u64 = 0
     for i in 0..ids.len() {
         if done[i] { continue }
-        if ids[i] >= 1 << 53 {
-            out.sym(240 + digit, 10)
-            out.bits(ids[i], 64)
+        let .Some(id) = ids[i] else {
+            out.sym(240 + digit, 11)
             continue
         }
-        out.sym(240 + digit, ids[i] % 10)
-        digit = ids[i] % 10
-        out.zig(230, (ids[i] / 10).to_i64() - last.to_i64())?
-        last = ids[i] / 10
+        if id >= 1 << 53 {
+            out.sym(240 + digit, 10)
+            out.bits(id, 64)
+            continue
+        }
+        out.sym(240 + digit, id % 10)
+        digit = id % 10
+        out.zig(230, (id / 10).to_i64() - last.to_i64())?
+        last = id / 10
     }
 }

@@ -1,0 +1,13 @@
+namespace rhumb_tile_writer
+
+fn place(z: u64, x: u64, y: u64) -> rhumb_tile.Place { rhumb_tile.Place { z, x, y } }
+
+test "a map is where its deepest tiles are, unless its maker says otherwise" {
+    let some = Settings.whole(0, 3).located([place(1, 0, 0), place(2, 3, 1), place(2, 2, 1)])
+    assert some.bounds == .Some(rhumb_tile.Bounds { west: 0.0, south: 0.0, east: 180.0, north: 66.5132604 })
+    assert some.center == .Some(rhumb_tile.Center { lon: 90.0, lat: 33.2566302, zoom: 0.0 })
+    let given = Settings.whole(2, 3)
+    given.bounds = .Some(rhumb_tile.Bounds { west: 1.0, south: 2.0, east: 3.0, north: 4.0 })
+    assert given.located([]).bounds == given.bounds && given.located([]).center == .Some(rhumb_tile.Center { lon: 2.0, lat: 3.0, zoom: 2.0 })
+    assert Settings.whole(0, 0).located([]).bounds == .Some(rhumb_tile.Bounds { west: -180.0, south: -85.0511288, east: 180.0, north: 85.0511288 })
+}

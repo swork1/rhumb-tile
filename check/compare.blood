@@ -25,7 +25,7 @@ priv fn layer_difference(words: rhumb_tile.Words, layer: rhumb_tile.Layer, right
         let feature = layer.shapes.features[i]
         let want = view_feature(right, i)
         if feature.kind != want.kind { return .Some("feature $i has another type") }
-        if layer.ids[i] != want.id { return .Some("feature $i has id ${layer.ids[i]}, not ${want.id}") }
+        if layer.ids[i] != want.id { return .Some("feature $i has id ${named(layer.ids[i])}, not ${named(want.id)}") }
         if !same_parts(layer.shapes, feature, want.parts) { return .Some("feature $i has another shape") }
         if !is_filled(layer.shapes, feature, want.fill) { return .Some("feature $i is filled wrong") }
         if !same_properties(words, layer, i, want.properties) { return .Some("feature $i has other properties") }
@@ -96,3 +96,5 @@ priv fn doubled_size(ring: [rhumb_tile.Point]) -> i64 {
     }
     total
 }
+
+priv fn named(id: Option<u64>) -> str { if id is .Some(n) { "$n" } else { "none" } }

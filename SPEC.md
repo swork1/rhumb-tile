@@ -1,6 +1,6 @@
 # Rhumb Tile, draft 0.12
 
-This is a draft. Anything in it may change, and files made with it may stop working. Format number: **12**. It is always the number of the draft: 12 for draft 0.12. Both go up only when the bytes of a file change.
+This is a draft. Anything in it may change, and files made with it may stop working. Format number: **13**. It is always the number of the draft: 13 for draft 0.13. Both go up only when the bytes of a file change.
 
 A Rhumb file holds one whole vector map: every zoom, every place, in one file. A viewer reads small pieces of it over plain HTTP range requests, or asks a server for them. For a gentler start with pictures, read [README.md](README.md).
 
@@ -44,7 +44,7 @@ Sums with fractions are done in 64-bit floats, one step at a time in the order g
 | Bytes | What |
 | --- | --- |
 | 4 | `RHMB` |
-| `u8` | Format number, 12 |
+| `u8` | Format number, 13 |
 | `u32` | Length of the description |
 | `u32` | Length of the tables |
 | `u32` | Length of the root page |
@@ -71,6 +71,8 @@ UTF-8 JSON, one object:
 | `landing` | must | The landing zooms (see [Pieces](#3-pieces)), lowest first, each at most `max`. Must include `min`. |
 | `splits` | must | The zooms where a new page begins, lowest first, each above `min` and at most `max`. May be empty. |
 | `lanes` | must | How many lanes every piece has, 1 to 16. |
+| `bounds` | must | The edges of the map in degrees: `[west, south, east, north]`. Longitudes are from -180 to 180, latitudes from -90 to 90. West must not be above east, and south not above north. |
+| `center` | must | Where a viewer starts: `[longitude, latitude, zoom]`. The zoom is from `min` to `max`, and may have a fraction. |
 | `fresh` | may | Landing zooms that have no growth piece, lowest first. Each must be above `min`, and it and the zoom before it must both be landing zooms. |
 | `mean` | may | `{"a": [...], "g": [...]}`: the average length of a drawing half by zoom, `a` for landing pieces and `g` for growth pieces (see [Pieces](#3-pieces)). Both lists start at zoom 0. A piece counts at the zoom of its own place, and a zoom without such pieces has 0. It helps a viewer keep to a budget. |
 | `languages` | may | The languages that are [stored on their own](#languages): a list of codes, such as `["de", "es"]`. Each is 1 to 35 letters (`a` to `z`, `A` to `Z`), digits, `-` and `_`. All must be different. An empty list means the same as none. |
@@ -506,12 +508,13 @@ The other half has the same tiles in the same order as the drawing half, with th
 
 "The layer above" is now the other half of it. Parents are the ones found with the shapes.
 
-Then its ids, from the ids stream. For each layer: `sym(257)`. If it is 0, all ids are 0, which also means "no id". If it is 1:
+Then its ids, from the ids stream. For each layer: `sym(257)`. If it is 0, no feature has an id. If it is 1:
 
-1. If any feature has a parent, `sym(273)`: 0 if every feature with a parent has the parent's id; 1 if some do, then for each feature with a parent `sym(274 + last answer)`, where 1 means it does and the last answer starts at 0; 2 if none do.
+1. If any feature has a parent, `sym(273)`: 0 if every feature with a parent has the parent's id, or like it has none; 1 if some do, then for each feature with a parent `sym(274 + last answer)`, where 1 means it does and the last answer starts at 0; 2 if none do.
 2. For each other feature: `e = sym(240 + last e)`, where the last `e` starts at 0.
    - 0 to 9: the id's last digit. Add `zig(230)` to a sum that starts at 0. The id is `sum * 10 + e`.
    - 10: the id is 64 plain bits. The last `e` and the sum stay as they are.
+   - 11: it has no id. The last `e` and the sum stay as they are.
 
 An id must be from 0 to 2^64 - 1.
 
@@ -558,8 +561,7 @@ With these limits, all sums on coordinates are exact in 64-bit floats. A reader 
 Everything in a tile comes back exactly as it was, except:
 
 - the order of layers, when there is more than one lane, and the order of a feature's properties;
-- whether a whole number was stored as an integer or as a float;
-- the difference between id 0 and no id.
+- whether a whole number was stored as an integer or as a float.
 
 A writer must refuse, or change before writing, what the format cannot hold: numbers that are not finite, whole numbers that a 64-bit float cannot hold, and anything beyond the limits.
 
@@ -657,7 +659,7 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 | 180 + c | symbol | Values, style 9 |
 | 200 + style | number | A text used before |
 | 230 | zigzag | Id without its last digit |
-| 240 + last digit | symbol | Last digit of an id |
+| 240 + last digit | symbol | Last digit of an id, 10 for a large one, 11 for none |
 | 250 | number | Columns |
 | 251 | zigzag | Column name |
 | 252 | symbol | Which rows have a value |
@@ -684,45 +686,45 @@ Every context, for checking a reader. `area` is 1 for type 3, else 0.
 
 ## Appendix B: a small file, byte by byte
 
-[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 298 bytes. Bytes are written in hexadecimal.
+[samples/tiny.rhumb](samples/tiny.rhumb) holds one tile with one line of three points, named Blue Lake, 2.5 km long, with id 25. It has 368 bytes. Bytes are written in hexadecimal.
 
 | At | Bytes | What |
 | --- | --- | --- |
 | 0 | `52 48 4d 42` | `RHMB` |
-| 4 | `0c` | Format number 12 |
-| 5 | `62 00 00 00` | The description has 98 bytes |
+| 4 | `0d` | Format number 13 |
+| 5 | `a8 00 00 00` | The description has 168 bytes |
 | 9 | `40 00 00 00` | The tables have 64 bytes |
 | 13 | `08 00 00 00` | The root page has 8 bytes |
 | 17 | 8 × `00` | There are no other pages |
 | 25 | `00 00 00 00 00 80 50 40` | All drawing halves together: 66 bytes, as `f64` |
 | 33 | `00 00 00 00 00 00 35 40` | All other halves together: 21 bytes, as `f64`. This map has no languages, so nothing comes after them |
-| 41 | 98 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"mean":{"a":[66],"g":[0]}}` |
-| **139** | | **The tables** |
-| 139 | `f8 11` | They have 2,296 bytes before packing |
-| 141 | 62 bytes | The packed tables, see below |
-| **203** | | **The root page** |
-| 203 | `00 00` | Both kinds of halves start at 0 |
-| 205 | `01 00 00` | One top place: x 0, y 0 |
-| 208 | `42 15` | Its landing piece: 66 and 21 bytes. No piece begins further in, so nothing follows about places below |
-| 210 | `00` | Pages below would start at 0; there are none |
-| **211** | | **The drawing half** |
-| 211 | `1b 1a` | Texts: 27 bytes, packed into 26 |
-| 213 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
-| 217 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
-| 221 | `01` | One layer name: |
-| 222 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
-| 229 | `80 20` | Extent 4,096 |
-| 231 | `02` | Version 2 |
-| 232 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
-| 258 | `bc ca 00 04 fa f0` | Shapes stream |
-| 264 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
-| **277** | | **The other half** |
-| 277 | `d2 be 26 6b` | The CRC-32 of the drawing half, as `u32` |
-| 281 | `00` | No texts |
-| 282 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
-| 286 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
-| 290 | `2c c0 02 00` | Other properties stream |
-| 294 | `58 3c d3 02` | Ids stream |
+| 41 | 168 bytes | `{"name":"One trail","min":0,"max":0,"landing":[0],"splits":[],"lanes":1,"bounds":[-180.0,-85.0511288,180.0,85.0511288],"center":[0.0,0.0,0.0],"mean":{"a":[66],"g":[0]}}` |
+| **209** | | **The tables** |
+| 209 | `f8 11` | They have 2,296 bytes before packing |
+| 211 | 62 bytes | The packed tables, see below |
+| **273** | | **The root page** |
+| 273 | `00 00` | Both kinds of halves start at 0 |
+| 275 | `01 00 00` | One top place: x 0, y 0 |
+| 278 | `42 15` | Its landing piece: 66 and 21 bytes. No piece begins further in, so nothing follows about places below |
+| 280 | `00` | Pages below would start at 0; there are none |
+| **281** | | **The drawing half** |
+| 281 | `1b 1a` | Texts: 27 bytes, packed into 26 |
+| 283 | `01 00 06 00` | Shapes stream: 1 word, no rare bytes, 6 bytes long, no changes |
+| 287 | `03 00 0d 00` | Properties stream: 3 words, no rare bytes, 13 bytes long, no changes |
+| 291 | `01` | One layer name: |
+| 292 | `06 74 72 61 69 6c 73` | 6 bytes, `trails` |
+| 299 | `80 20` | Extent 4,096 |
+| 301 | `02` | Version 2 |
+| 302 | 26 bytes | The packed texts: `"name","Blue Lake","km",2.5` |
+| 328 | `bc ca 00 04 fa f0` | Shapes stream |
+| 334 | `fe 8b 01 00 28 34 66 bb 2b e5 d0 a0 01` | Properties stream |
+| **347** | | **The other half** |
+| 347 | `d2 be 26 6b` | The CRC-32 of the drawing half, as `u32` |
+| 351 | `00` | No texts |
+| 352 | `00 00 04 00` | Other properties stream: no words, no rare bytes, 4 bytes long, no changes |
+| 356 | `00 00 04 00` | Ids stream: no words, no rare bytes, 4 bytes long, no changes |
+| 360 | `2c c0 02 00` | Other properties stream |
+| 364 | `58 3c d3 02` | Ids stream |
 
 The tables: one for shapes, and one for properties and ids. So every context uses table 0. The odds that are not 0:
 

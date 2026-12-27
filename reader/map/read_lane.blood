@@ -88,19 +88,11 @@ priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece
     lane.spots.push(Spot { place: piece.place, some: 0, tile: .None })
     let at: u64 = 0
     while at < lane.spots.len() {
-        let spot = lane.spots[at]
-        facts.spend(1)?
-        let there = facts.pick(281, 1)? == 1
-        if spot.place.z < file.about.max {
-            spot.some = facts.num(280)?
-            need(spot.some < 16, "bad places below")?
-            if spot.place.z < last {
-                for q in 0..4 {
-                    if spot.some >> q & 1 == 1 { lane.spots.push(Spot { place: spot.place.below(q), some: 0, tile: .None }) }
-                }
-            }
+        let spot = read_spot(mut facts, file.about, lane.spots[at].place)?
+        if spot.place.z < last {
+            for below in spot.below() { lane.spots.push(Spot { place: below, some: 0, tile: .None }) }
         }
-        if there {
+        if spot.tile is .Some(_) {
             let layers = facts.num(282)?
             let bring = facts.num(290)?
             need(layers <= LAYERS_MOST && bring <= cells.len() - used, "too many layers or texts")?
@@ -118,6 +110,29 @@ priv fn Lane.read_drawing(mut lane: Lane, file: MapFile, mut words: Words, piece
     shapes.done()?
     facts.done()?
     lane.room = facts.room
+}
+
+/// What there is at the next place. If it has a tile, that gets number 0 at first.
+priv fn read_spot(mut facts: Stream, about: Description, place: Place) -> Spot fails { Bad } {
+    facts.spend(1)?
+    let tile: Option<u64> = if facts.pick(281, 1)? == 1 { .Some(0) } else { .None }
+    let some: u64 = if place.z < about.max { facts.num(280)? } else { 0 }
+    need(some < 16, "bad places below")?
+    Spot { place, some, tile }
+}
+
+/// Reads what there is at the first place of a piece, and nothing else. `at` is the first lane of its drawing half.
+pub fn first_spot(file: MapFile, mut words: Words, piece: Piece, at: Range) -> Spot fails { Bad } {
+    let bytes = file.part(at)?
+    let b = Bytes.new(bytes)
+    let sizes = TextSizes.read(mut b)?
+    let shapes_head = StreamHead.read(mut b, file.tables.shapes, file.tables.shape_uses)?
+    let facts_head = StreamHead.read(mut b, file.tables.properties, file.tables.drawing_uses)?
+    let _ = read_layer_names(mut b, mut words)?
+    let _ = b.skip(if sizes.packed == 0 { sizes.plain } else { sizes.packed })?
+    let _ = b.skip(shapes_head.length)?
+    let facts_at = b.skip(facts_head.length)?
+    read_spot(mut Stream.start(move facts_head, file.tables.properties, bytes[facts_at.start..facts_at.end], 1)?, file.about, piece.place)?
 }
 
 /// What a tile says about its layers, before their shapes.

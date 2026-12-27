@@ -3,10 +3,10 @@ namespace rhumb_tile
 
 pub struct Words {
     list: Vec<str>,
-    known: std.BTreeMap<str, u64>,
+    known: std.Map<str, u64>,
 }
 
-pub fn Words.new() -> Words { Words { list: [], known: std.BTreeMap.new() } }
+pub fn Words.new() -> Words { Words { list: [], known: std.Map.new() } }
 
 /// The number of a text. A text that is new gets the next one.
 pub fn Words.number(mut words: Words, move text: str) -> u64 {

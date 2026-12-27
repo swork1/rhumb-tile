@@ -37,7 +37,8 @@ pub struct Finished {
 }
 
 /// `places` are those of all tiles, in any order.
-pub fn MapMaker.new(settings: Settings, places: Vec<rhumb_tile.Place>) -> MapMaker fails { Unfit } {
+pub fn MapMaker.new(wanted: Settings, places: Vec<rhumb_tile.Place>) -> MapMaker fails { Unfit } {
+    let settings = wanted.located(places)
     let given: Vec<u64> = []
     if settings.splits is .Some(list) { given = list.clone() }
     let about = check_description(settings.describe(given, .None, .None))?
@@ -48,9 +49,9 @@ pub fn MapMaker.new(settings: Settings, places: Vec<rhumb_tile.Place>) -> MapMak
     }
     sizes.list = Vec.filled(sizes.keys.len(), [0; 3])
     let maker = MapMaker {
-        settings: settings.clone(), about, places: found, counts: Counts.new(), kept: Map.new(), room: KEEP_MOST, uncounted: 0, unpacked: sizes.keys.len(), sizes, learned: .None, tables: [],
+        settings, about, places: found, counts: Counts.new(), kept: Map.new(), room: KEEP_MOST, uncounted: 0, unpacked: sizes.keys.len(), sizes, learned: .None, tables: [],
     }
-    if settings.before is .Some(before) {
+    if wanted.before is .Some(before) {
         let (learned, tables) = kept_tables(before)?
         maker.learned = .Some(learned)
         maker.tables = tables

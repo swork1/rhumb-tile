@@ -7,7 +7,7 @@ fn one_tile(place: rhumb_tile.Place, seed: u64, mut words: rhumb_tile.Words) -> 
     for i in 0..layer.shapes.features.len() {
         names.push(.Text(words.number("road ${next(mut x) % 50}")))
         numbers.push(if i % 2 == 0 { .Nothing } else { .Number((next(mut x) % 90).to_f64()) })
-        layer.ids.push(next(mut x) % 1000)
+        layer.ids.push(.Some(next(mut x) % 1000))
     }
     layer.columns.push(rhumb_tile.Columns { source: .Drawing, list: [rhumb_tile.Column { name: words.number("name"), cells: names.clone() }] })
     layer.columns.push(rhumb_tile.Columns { source: .Other, list: [rhumb_tile.Column { name: words.number("lanes"), cells: numbers }] })
@@ -18,7 +18,7 @@ fn one_tile(place: rhumb_tile.Place, seed: u64, mut words: rhumb_tile.Words) -> 
     tile.layers.push(layer)
     if seed % 4 > 0 {
         let water = plain_layer(words.number("water"), 2)
-        water.ids = [0, 0]
+        water.ids = [.None, .Some(0)]
         tile.layers.push(water)
     }
     tile
@@ -136,7 +136,7 @@ test "the same tiles make the same file, and another tile another tile id" {
     let settings = whole_with_languages(0, 2)
     let old = Tiles.sort(settings, one, some_tiles(0, 2, mut one))?
     let changed = some_tiles(0, 2, mut one)
-    changed[1].layers[0].ids[0] += 1
+    changed[1].layers[0].ids[0] = .Some(1000)
     let new = Tiles.sort(settings, one, move changed)?
     assert [old.id(n, one) == new.id(n, one) for n in 0..3] == [true, false, true]
 }

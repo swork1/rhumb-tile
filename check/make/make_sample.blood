@@ -29,7 +29,7 @@ priv fn place_named(name: str) -> rhumb_tile.Place fails { BadAnswer } {
 
 priv fn make_layer(sample: str, right: RightLayer, zoom: u64, languages: Vec<str>, mut words: rhumb_tile.Words) -> rhumb_tile.Layer {
     let shapes = rhumb_tile.Shapes.new()
-    let ids: Vec<u64> = []
+    let ids: Vec<Option<u64>> = []
     for feature in right.features {
         ids.push(feature.id)
         let first = shapes.parts.len()

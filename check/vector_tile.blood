@@ -105,12 +105,12 @@ priv fn read_value(data: [u8]) -> Value fails { BadAnswer } {
 }
 
 priv fn read_feature(data: [u8], keys: Vec<str>, values: Vec<Value>) -> RightFeature fails { BadAnswer } {
-    let feature = RightFeature { kind: 0, id: 0, parts: [], fill: .None, properties: [] }
+    let feature = RightFeature { kind: 0, id: .None, parts: [], fill: .None, properties: [] }
     let geometry: Vec<u64> = []
     let m = message(data)
     while m.next()? {
         match m.field {
-            1 => feature.id = m.number,
+            1 => feature.id = .Some(m.number),
             2 => {
                 let tags = numbers(m.bytes())?
                 for i in 0..tags.len() / 2 {

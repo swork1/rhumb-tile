@@ -110,7 +110,7 @@ test "a layer that grows borrows from the layer above, and comes back" {
 }
 
 test "ids of every size come back, and stay the same as above" {
-    let ids: Vec<u64> = [0, 9, 10, 123456789012, 9007199254740991, 9007199254740992, 18446744073709551615, 7, 70]
+    let ids: Vec<Option<u64>> = [.Some(0), .Some(9), .None, .Some(123456789012), .Some(9007199254740991), .Some(9007199254740992), .Some(18446744073709551615), .None, .Some(70)]
     let features: Vec<rhumb_tile.Feature> = []
     let parents: Vec<Option<u64>> = []
     for i in 0..ids.len() {
@@ -119,8 +119,8 @@ test "ids of every size come back, and stay the same as above" {
         features.push(rhumb_tile.Feature { kind: 1, parts: none, triangles: none, parent })
         parents.push(parent)
     }
-    let near: Vec<u64> = [0, 10, 5, 18446744073709551615, 70]
-    let far: Vec<u64> = [1, 1, 1, 1, 1]
+    let near: Vec<Option<u64>> = [.Some(0), .None, .Some(5), .Some(18446744073709551615), .Some(70)]
+    let far: Vec<Option<u64>> = [.None, .Some(1), .Some(1), .None, .Some(0)]
     for above in [near, far] {
         let s = Symbols.new()
         write_ids(mut s, ids, parents, above)?

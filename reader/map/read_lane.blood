@@ -255,7 +255,7 @@ priv fn Lane.tile_columns(
 }
 
 /// The ids of a layer. `over` is the tile above.
-priv fn layer_ids(mut s: Stream, layer: Layer, over: Option<view Tile>) -> Vec<u64> fails { Bad } {
+priv fn layer_ids(mut s: Stream, layer: Layer, over: Option<view Tile>) -> Vec<Option<u64>> fails { Bad } {
     if layer.grows && over is .Some(tile) {
         if tile.layer(layer.name, layer.extent) is .Some(from) { return read_ids(mut s, layer.shapes.features, from.ids)? }
     }

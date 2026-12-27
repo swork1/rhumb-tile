@@ -5,8 +5,8 @@ namespace check_samples
 /// only has a tile below it.
 const PLACES: [str; 5] = ["0-0-0", "1-0-0", "1-1-0", "2-0-0", "2-0-2"]
 const LAYERS: str = """
-    [{"name": "a", "extent": 4096, "version": 2, "features": [{"type": 1, "id": "0", "parts": [[[5, 5]]], "closed": [false], "properties": {}}]},
-     {"name": "b", "extent": 4096, "version": 2, "features": [{"type": 1, "id": "0", "parts": [[[9, 9]]], "closed": [false], "properties": {}}]}]
+    [{"name": "a", "extent": 4096, "version": 2, "features": [{"type": 1, "parts": [[[5, 5]]], "closed": [false], "properties": {}}]},
+     {"name": "b", "extent": 4096, "version": 2, "features": [{"type": 1, "parts": [[[9, 9]]], "closed": [false], "properties": {}}]}]
     """
 
 /// The map with every zoom whole. With `split`, zooms 1 and 2 have pages of their own.

@@ -1,9 +1,14 @@
 namespace rhumb_tile
 
-fn is_refused(text: str) -> bool { (try Description.read(std.bytes.of_str(text))).ok() is .None }
+const PLACED: str = "\"bounds\":[-10,-5.5,20,30],\"center\":[1,2,1.5]}"
+
+/// `text` without its last bracket, and with bounds and a center.
+fn placed(text: str) -> str { "${(try text.strip_suffix("}")).ok() ?? text},$PLACED" }
+
+fn is_refused(text: str) -> bool { (try Description.read(std.bytes.of_str(placed(text)))).ok() is .None }
 
 test "bands end at landing zooms and at the last zoom" {
-    let about = Description.read(b"{\"min\":0,\"max\":6,\"landing\":[0,1,2,4],\"splits\":[3],\"lanes\":2,\"fresh\":[1]}")?
+    let about = Description.read(std.bytes.of_str(placed("{\"min\":0,\"max\":6,\"landing\":[0,1,2,4],\"splits\":[3],\"lanes\":2,\"fresh\":[1]}")))?
     assert about.band(1) == Band { first: 1, last: 1 }
     assert about.band(3) == Band { first: 3, last: 4 }
     assert about.band(6) == Band { first: 5, last: 6 }
@@ -27,4 +32,16 @@ test "a description must keep the rules" {
     assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"languages\":[\"de\",\"de\"]}")
     assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"languages\":[\"\"]}")
     assert is_refused("{\"min\":0,\"max\":2,\"landing\":[0],\"splits\":[],\"lanes\":1,\"tables\":\"a/b\"}")
+}
+
+test "a description must say where the map is" {
+    let start = "{\"min\":1,\"max\":2,\"landing\":[1],\"splits\":[],\"lanes\":1,"
+    let about = Description.read(std.bytes.of_str("$start$PLACED"))?
+    assert about.bounds == Bounds { west: -10.0, south: -5.5, east: 20.0, north: 30.0 } && about.center == Center { lon: 1.0, lat: 2.0, zoom: 1.5 }
+    for (bounds, center) in [
+        ("[0,0,1]", "[0,0,1]"), ("[1,0,0,1]", "[0,0,1]"), ("[0,1,1,0]", "[0,0,1]"), ("[-181,0,1,1]", "[0,0,1]"), ("[0,0,1,91]", "[0,0,1]"), ("[0,0,1,\"1\"]", "[0,0,1]"),
+        ("[0,0,1,1]", "[0,0]"), ("[0,0,1,1]", "[0,0,3]"), ("[0,0,1,1]", "[0,0,0]"), ("[0,0,1,1]", "[181,0,1]"),
+    ] {
+        assert (try Description.read(std.bytes.of_str("$start\"bounds\":$bounds,\"center\":$center}"))).ok() is .None
+    }
 }

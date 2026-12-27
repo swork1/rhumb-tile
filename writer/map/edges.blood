@@ -1,0 +1,39 @@
+/// Where a map is, when its maker does not say (section 2 of the spec).
+namespace rhumb_tile_writer
+
+/// The same settings with bounds and a center. `places` are those of all tiles; the ones that don't exist are skipped.
+pub fn Settings.located(settings: Settings, places: Vec<rhumb_tile.Place>) -> Settings {
+    let found = settings.clone()
+    let bounds = settings.bounds ?? edges_of([p for p in places if p.is_real()])
+    found.bounds = .Some(bounds)
+    if settings.center is .None {
+        found.center = .Some(rhumb_tile.Center { lon: rounded((bounds.west + bounds.east) / 2.0), lat: rounded((bounds.south + bounds.north) / 2.0), zoom: settings.min.to_f64() })
+    }
+    found
+}
+
+/// The edges of all tiles at the last zoom that has any. Without tiles, those of the world.
+priv fn edges_of(places: Vec<rhumb_tile.Place>) -> rhumb_tile.Bounds {
+    if places.len() == 0 { return edges_of([rhumb_tile.Place { z: 0, x: 0, y: 0 }]) }
+    let last: u64 = 0
+    for place in places { last = std.num.max(last, place.z) }
+    let (left, top, right, bottom): (u64, u64, u64, u64) = (1 << last, 1 << last, 0, 0)
+    for place in places {
+        if place.z < last { continue }
+        left = std.num.min(left, place.x)
+        top = std.num.min(top, place.y)
+        right = std.num.max(right, place.x + 1)
+        bottom = std.num.max(bottom, place.y + 1)
+    }
+    let across = (1 << last).to_f64()
+    rhumb_tile.Bounds {
+        west: rounded(left.to_f64() / across * 360.0 - 180.0), south: latitude(bottom.to_f64() / across),
+        east: rounded(right.to_f64() / across * 360.0 - 180.0), north: latitude(top.to_f64() / across),
+    }
+}
+
+/// `down` is 0 at the top of the world and 1 at the bottom.
+priv fn latitude(down: f64) -> f64 { rounded((std.f64.PI * (1.0 - 2.0 * down)).sinh().atan() * 180.0 / std.f64.PI) }
+
+/// To about a centimeter.
+priv fn rounded(degrees: f64) -> f64 { (degrees * 10000000.0).round() / 10000000.0 }

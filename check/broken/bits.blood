@@ -5,9 +5,9 @@ const TRIES: u64 = 20000
 /// A tile with an area that has a hole, and one with a ring of two points, which is not filled.
 const AREAS: str = """
     {"0-0-0": [{"name": "a", "extent": 4096, "version": 2, "features": [
-      {"type": 3, "id": "0", "closed": [true, true], "properties": {},
+      {"type": 3, "closed": [true, true], "properties": {},
        "parts": [[[0, 0], [900, 0], [1000, 800], [0, 700]], [[100, 100], [100, 200], [200, 100]]]},
-      {"type": 3, "id": "0", "closed": [true], "properties": {}, "parts": [[[2000, 2000], [2100, 2000]]]}]}]}
+      {"type": 3, "closed": [true], "properties": {}, "parts": [[[2000, 2000], [2100, 2000]]]}]}]}
     """
 
 /// The same numbers every time, so that the files stay the same.

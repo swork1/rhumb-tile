@@ -43,7 +43,7 @@ Read only what the task needs.
 
 ## Rules
 
-- **The spec leads.** A change to the bytes changes the spec, the sample files, and the format number in the same pull request. The format number is the draft number: 12 for draft 0.12.
+- **The spec leads.** A change to the bytes changes the spec, the sample files, and the format number in the same pull request. The format number is the draft number: 13 for draft 0.13.
 - **Do not edit the samples by hand.** `check-samples --make samples` writes them again; see [samples/README.md](samples/README.md). When the writer packs something differently, make them again in the same pull request, and bring appendix B of the spec up to date. Change the format itself only when the maintainer says so.
 - **Never trust a file.** A reader checks every length and offset before using it. Bad input returns an error; it never crashes, hangs, or reads past the end.
 - **No speed claim without a measurement** that anyone can repeat.

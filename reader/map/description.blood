@@ -12,6 +12,23 @@ pub struct Band {
     pub last: u64,
 }
 
+/// The edges of a map in degrees.
+@derive(Copy, Eq, Show)
+pub struct Bounds {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+}
+
+/// Where a viewer starts: a place in degrees, and the zoom.
+@derive(Copy, Eq, Show)
+pub struct Center {
+    pub lon: f64,
+    pub lat: f64,
+    pub zoom: f64,
+}
+
 pub struct Description {
     pub min: u64,
     pub max: u64,
@@ -21,6 +38,8 @@ pub struct Description {
     /// Landing zooms without a growth piece.
     pub fresh: Vec<u64>,
     pub languages: Vec<str>,
+    pub bounds: Bounds,
+    pub center: Center,
     pub name: Option<str>,
     /// What a viewer must show.
     pub credit: Option<str>,
@@ -49,13 +68,15 @@ pub fn Description.read(text: [u8]) -> Description fails { Bad } {
         need(landing.contains(z) && landing.contains(z - 1), "a fresh zoom must stand between landing zooms")?
     }
     if info.get_view("tables") is .Some(id) { need(is_name(id, 64), "bad tables id")? }
+    let bounds = read_bounds(info.get_view("bounds")) ?? fail Bad { why: "bad bounds" }
+    let center = read_center(info.get_view("center"), min, max) ?? fail Bad { why: "bad center" }
     let languages = read_languages(info.get_view("languages"))?
     let bands = bands_between(min, max, landing)
     let deepest = min
     for z in landing { deepest = std.num.max(deepest, z) }
     for band in bands { deepest = std.num.max(deepest, band.first) }
     Description {
-        min, max, lanes, landing, splits, fresh, languages, bands, deepest,
+        min, max, lanes, landing, splits, fresh, languages, bounds, center, bands, deepest,
         name: text_of(info.get_view("name")), credit: text_of(info.get_view("credit")), tables: text_of(info.get_view("tables")),
     }
 }
@@ -101,6 +122,33 @@ priv fn rising(v: Option<view std.json.Value>, low: u64, high: u64) -> Option<Ve
         let .Some(n) = whole(.Some(item), least, high) else { return .None }
         found.push(n)
         least = n + 1
+    }
+    .Some(found)
+}
+
+priv fn read_bounds(v: Option<view std.json.Value>) -> Option<Bounds> {
+    let .Some(all) = numbers(v, 4) else { return .None }
+    let found = Bounds { west: all[0], south: all[1], east: all[2], north: all[3] }
+    let fits = -180.0 <= found.west && found.west <= found.east && found.east <= 180.0 && -90.0 <= found.south && found.south <= found.north && found.north <= 90.0
+    if fits { .Some(found) } else { .None }
+}
+
+priv fn read_center(v: Option<view std.json.Value>, min: u64, max: u64) -> Option<Center> {
+    let .Some(all) = numbers(v, 3) else { return .None }
+    let found = Center { lon: all[0], lat: all[1], zoom: all[2] }
+    let fits = -180.0 <= found.lon && found.lon <= 180.0 && -90.0 <= found.lat && found.lat <= 90.0 && min.to_f64() <= found.zoom && found.zoom <= max.to_f64()
+    if fits { .Some(found) } else { .None }
+}
+
+/// A list of `count` numbers.
+priv fn numbers(v: Option<view std.json.Value>, count: u64) -> Option<Vec<f64>> {
+    let .Some(given) = v else { return .None }
+    let .List { items } = given else { return .None }
+    if items.len() != count { return .None }
+    let found: Vec<f64> = []
+    for item in items.view_of() {
+        let .Some(n) = item.as_f64() else { return .None }
+        found.push(n)
     }
     .Some(found)
 }

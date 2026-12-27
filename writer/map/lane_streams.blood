@@ -68,7 +68,7 @@ priv fn LaneStreams.tile(mut lane: LaneStreams, words: rhumb_tile.Words, tile: r
     lane.other.add_tile(words, tile, over, .Other, written)?
     for i in 0..lane.speech.len() { lane.speech[i].add_tile(words, tile, over, .Language(lane.languages[i]), written)? }
     for i in 0..tile.layers.len() {
-        let above: Vec<u64> = []
+        let above: Vec<Option<u64>> = []
         if written[i].head.grows && over is .Some(from) {
             if from.layer(tile.layers[i].name, tile.layers[i].extent) is .Some(layer) { above = layer.ids.clone() }
         }

@@ -34,7 +34,7 @@ fn count_features(move file: Vec<u8>, place: rhumb_tile.Place) -> u64 fails { rh
 - A broken file gives a `Bad` that says why.
 - Names and texts are numbers. `map.words.text(number)` gives the text.
 - `map.places(.Landing)` lists the places that have a tile at or under them.
-- `map.file.about` is the description: the zooms, the name, and the `credit` that a viewer must show.
+- `map.file.about` is the description: the zooms, the `bounds`, the `center` where a viewer starts, the name, and the `credit` that a viewer must show.
 
 ## Read only what you need
 
@@ -71,7 +71,7 @@ fn one_trail() -> Vec<u8> fails { rhumb_tile_writer.Unfit } {
     }]
     let name = rhumb_tile.Column { name: words.number("name"), cells: [.Text(words.number("Blue Lake"))] }
     let layer = rhumb_tile.Layer {
-        name: words.number("trails"), extent: 4096, version: 2, grows: false, shapes, ids: [25],
+        name: words.number("trails"), extent: 4096, version: 2, grows: false, shapes, ids: [.Some(25)],
         columns: [rhumb_tile.Columns { source: .Drawing, list: [name] }],
     }
     let tile = rhumb_tile.Tile { place: rhumb_tile.Place { z: 0, x: 0, y: 0 }, layers: [layer] }
@@ -122,6 +122,7 @@ fn large_map(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words) -> Vec<u8> 
 | `tables_id` | On at first. A map on a server needs it. |
 | `before` | For an update: the file of the version before. See [update a map](#update-a-map). |
 | `name`, `credit` | Shown to people. |
+| `bounds`, `center` | The edges of the map, and where a viewer starts. Leave them out, and the writer takes them from the tiles. |
 
 ## Update a map
 

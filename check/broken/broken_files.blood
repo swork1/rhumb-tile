@@ -37,7 +37,7 @@ priv fn BrokenFiles.add_heads(mut files: BrokenFiles, good: FileParts, whole: Ve
     let other = good.clone()
     other.magic = b"RHMX".to_vec()
     files.add("not-a-rhumb-file", "not a Rhumb file", other.bytes())
-    for format in [11u8, 13] {
+    for format in [12u8, 14] {
         other = good.clone()
         other.format = format
         files.add("format-$format", "not this format number", other.bytes())
@@ -61,9 +61,12 @@ priv fn BrokenFiles.add_descriptions(mut files: BrokenFiles, good: FileParts) {
     files.add("description-not-json", "description is not a JSON object", good.with(DESCRIPTION, joined([[0x7b], good.parts[DESCRIPTION].clone()])))
     files.add("description-a-list", "description is not a JSON object", good.with(DESCRIPTION, b"[]".to_vec()))
     files.add("no-splits", "bad splits", good.saying("splits", .None))
+    files.add("no-bounds", "bad bounds", good.saying("bounds", .None))
+    files.add("no-center", "bad center", good.saying("center", .None))
     for (name, why, key, value) in [
         ("tables-id-with-a-slash", "bad tables id", "tables", "\"../a\""), ("tables-id-is-a-number", "bad tables id", "tables", "5"), ("languages-as-text", "bad languages", "languages", "\"es\""),
         ("min-above-max", "bad zooms", "min", "1"), ("zoom-25", "bad zooms", "max", "25"), ("landing-without-min", "bad landing zooms", "landing", "[]"), ("landing-as-text", "bad landing zooms", "landing", "\"0\""),
+        ("bounds-the-wrong-way", "bad bounds", "bounds", "[1,0,0,1]"), ("bounds-of-three", "bad bounds", "bounds", "[0,0,1]"), ("center-too-deep", "bad center", "center", "[0,0,1]"),
         ("no-lanes", "bad number of lanes", "lanes", "0"), ("half-a-lane", "bad number of lanes", "lanes", "1.5"), ("two-lanes-that-are-not-there", "stream too short", "lanes", "2"),
     ] {
         files.add(name, why, good.saying(key, .Some(value.clone())))

@@ -48,7 +48,7 @@ test "from its start and what it asks for, a map gives the same tiles" {
     let start = rhumb_tile.FileHead.read(bytes)?.tables.end
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
         for tile in some_tiles(0, 4, mut words) {
-            let map = rhumb_tile.Map.open_start(bytes[..start])?
+            let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?
             let given = give_all(mut map, bytes, tile.place, way)?
             assert given < bytes.len() - start
             let layers = layers_at(mut map, tile.place, way)?
@@ -62,7 +62,7 @@ test "a map reads only the parts that are wanted, and adds others later" {
     let words = rhumb_tile.Words.new()
     let bytes = map_in_many_parts(mut words)?
     let start = rhumb_tile.FileHead.read(bytes)?.tables.end
-    let map = rhumb_tile.Map.open_start(bytes[..start])?
+    let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?
     // Seed 402 of `one_tile`: it has names in language 1. It is a growth tile, two zooms below its landing tile.
     let place = rhumb_tile.Place { z: 4, x: 2, y: 0 }
     map.wanted = rhumb_tile.Wanted.drawing()
@@ -87,8 +87,8 @@ test "a start that is too short, and parts of another length, are refused" {
     let words = rhumb_tile.Words.new()
     let bytes = map_in_many_parts(mut words)?
     let start = rhumb_tile.FileHead.read(bytes)?.tables.end
-    assert (try rhumb_tile.MapFile.open_start(bytes[..start - 1])) is .Err(_)
-    let map = rhumb_tile.Map.open_start(bytes[..start])?
+    assert (try rhumb_tile.MapFile.open_start(bytes[..start - 1].to_vec())) is .Err(_)
+    let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?
     let place = rhumb_tile.Place { z: 0, x: 0, y: 0 }
     assert (try map.tile(place, .Landing)).ok() is .None
     assert (try map.places(.Landing)).ok() is .None

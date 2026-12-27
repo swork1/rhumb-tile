@@ -11,7 +11,7 @@ Read only what the task needs.
 - **The reader:** the library in `reader/` follows the spec. `check/` is the program that makes the samples and compares them with their right answers.
 - **The writer:** the library in `writer/`: `write_map` turns finished tiles into the bytes of a map file, and `MapMaker` does it piece by piece for large maps. It does not read or save files.
 - **Using both:** [docs/library.md](docs/library.md). `scripts/check.sh` compiles its examples.
-- **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.19/skills/blood/references/traps.md). Offline: `blood guide`.
+- **Writing Blood:** the [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.24/skills/blood/SKILL.md), [style guide](https://github.com/anomalyco/blood/blob/v0.0.24/docs/style.md), and [compiler errors and fixes](https://github.com/anomalyco/blood/blob/v0.0.24/skills/blood/references/traps.md). Offline: `blood guide`.
 - **Commands:** `scripts/setup-blood.sh` installs the compiler as `.cache/bin/blood`. `scripts/check.sh` runs every check.
 - **Finding code:** `blood map` and `blood show`. Do not write file or function lists into docs.
 - **Merging:** [pull-requests.yml](.github/workflows/pull-requests.yml).
@@ -20,7 +20,9 @@ Read only what the task needs.
 
 `scripts/pins.sh` holds the exact versions and hashes. Change them only there, in their own pull request.
 
-- **Compiler:** Blood 0.0.19. It needs Linux or WSL2 on x86-64, and glibc 2.27+.
+- **Compiler:** Blood 0.0.24, on Linux or Windows, x86-64. Blood calls its Windows version experimental.
+  - **Linux:** glibc 2.27+. If there is no Clang 16+ with lld, the setup script unpacks one with apt.
+  - **Windows:** Git, LLVM's Clang with lld, and the Visual Studio C++ tools with a Windows SDK. Run the scripts in Git Bash.
 
 ## Size and shape
 
@@ -57,7 +59,7 @@ Read only what the task needs.
 
 ## Blood notes
 
-- Linking needs LLVM's `lld`. GNU `ld` fails with "TLS definition mismatches non-TLS reference". The setup script handles this.
+- On Linux, linking needs LLVM's `lld`. GNU `ld` fails with "TLS definition mismatches non-TLS reference". The setup script handles this.
 - In `f(p, g(mut p))`, `f` can receive `p` after `g` changes it. Copy `p` first.
 
 ## Before you finish

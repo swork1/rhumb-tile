@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 scripts/guardrails.sh
-[ -x .cache/bin/blood ] || scripts/setup-blood.sh
+scripts/setup-blood.sh # Does nothing new when the pinned compiler is there already.
 # Packages pinned in package.lock are fetched on first use, as in a fresh clone.
 .cache/bin/blood pkg fetch
 for step in check lint test; do

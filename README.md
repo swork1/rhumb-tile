@@ -70,11 +70,20 @@ Points, names and numbers come back exactly as they went in. The spec lists [the
 | [writer/](writer/) | A writer that turns finished tiles into a map file |
 | [check/](check/) | The program that makes the samples, and checks the reader and the writer against them |
 
-This runs every check, and compares every sample with its right answers. It needs Linux or WSL2 on an x86-64 computer. The first time, it downloads the compiler:
+This runs every check, and compares every sample with its right answers. The first time, it downloads the compiler:
 
 ```sh
 scripts/check.sh
 ```
+
+It works on Linux and on Windows, on an x86-64 computer:
+
+| System | What it needs | Where to run it |
+| --- | --- | --- |
+| Linux | Git, glibc 2.27 or newer, `gcc` or `libc6-dev`, and Clang 16 or newer with lld. On Debian and Ubuntu, the script gets Clang and lld by itself. | Any terminal |
+| Windows | [Git](https://git-scm.com/downloads/win), [LLVM](https://github.com/llvm/llvm-project/releases)'s Clang 16 or newer with lld, and the [Visual Studio C++ tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with a Windows SDK. | Git Bash, which comes with Git |
+
+The [Blood](https://blood-lang.org/) compiler calls its Windows version experimental.
 
 [Using the reader and the writer](docs/library.md) shows how to add them to a program, with examples.
 

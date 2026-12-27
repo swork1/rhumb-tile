@@ -70,31 +70,43 @@ pub fn Symbols.append(mut s: Symbols, more: Symbols) {
     }
 }
 
-/// Every symbol as `context << 8 | symbol`, going up.
-pub fn Symbols.sorted(s: Symbols) -> Vec<u32> {
-    let all: Vec<u32> = Vec.with_capacity(s.symbols.len())
-    for i in 0..s.symbols.len() { all.push(s.contexts[i].to_u32() << 8 | s.symbols[i].to_u32()) }
-    all.sort()
-    all
-}
-
 /// About how many bits this takes once it is packed, as if the odds were found out on the way. Used to
 /// choose between ways to store the same thing.
 pub fn Symbols.rough_bits(s: Symbols) -> f64 {
     let bits = (8 * s.plain.len() - (8 - s.taken) % 8).to_f64()
-    let alike: u64 = 0
-    let context: u64 = 0
-    let last: u32 = 0
-    for each in s.sorted() {
-        if each != last { alike = 0 }
-        if each >> 8 != last >> 8 { context = 0 }
-        last = each
-        bits += (context.to_f64() + 10.0).log2() - (alike.to_f64() + 0.3).log2()
-        alike += 1
-        context += 1
+    // The contexts by their first use, how often each came up, and each symbol in it.
+    let place_of: Vec<u64> = []
+    let all: Vec<u32> = []
+    let alike: Vec<u32> = []
+    // The odds of all symbols together are one number over another. Taking logarithms only now and then is much faster.
+    let (over, under): (f64, f64) = (1.0, 1.0)
+    for i in 0..s.symbols.len() {
+        let number = s.contexts[i].to_u64()
+        while place_of.len() <= number { place_of.push(NO_PLACE) }
+        if place_of[number] == NO_PLACE {
+            place_of[number] = all.len()
+            all.push(0)
+            for _ in 0..256 { alike.push(0) }
+        }
+        let context = place_of[number]
+        let at = context * 256 + s.symbols[i].to_u64()
+        over *= all[context].to_f64() + 10.0
+        under *= alike[at].to_f64() + 0.3
+        all[context] += 1
+        alike[at] += 1
+        if over > LARGE || under > LARGE || under < 1.0 / LARGE {
+            bits += over.log2() - under.log2()
+            over = 1.0
+            under = 1.0
+        }
     }
-    bits
+    bits + over.log2() - under.log2()
 }
+
+const NO_PLACE: u64 = 0xffff_ffff
+
+/// Far enough from the largest `f64` for one more step.
+const LARGE: f64 = 1e280
 
 /// 0, 1, 2, 3, 4, ... for 0, -1, 1, -2, 2, ...
 pub fn folded(value: i64) -> u64 {

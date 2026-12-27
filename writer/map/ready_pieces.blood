@@ -1,0 +1,144 @@
+/// The bytes of pieces (section 4 of the spec).
+namespace rhumb_tile_writer
+
+/// A piece that only needs the tables to be packed.
+pub struct ReadyPiece {
+    /// What the drawing half begins with, before its lanes.
+    start: Vec<u8>,
+    languages: Vec<u64>,
+    lanes: Vec<ReadyLane>,
+}
+
+priv struct ReadyLane {
+    names: Vec<u8>,
+    drawing: ReadyPart,
+    other: ReadyPart,
+    /// One for each of the languages.
+    speech: Vec<ReadyPart>,
+}
+
+/// The texts of one part of a lane, packed, and its streams, which are not.
+priv struct ReadyPart {
+    texts: Packed,
+    streams: Vec<Symbols>,
+}
+
+/// The bytes of a piece.
+pub struct PackedPiece {
+    pub drawing: Vec<u8>,
+    pub other: Vec<u8>,
+    /// All language parts, one after another.
+    pub speech: Vec<u8>,
+}
+
+/// Does all that can be done before the tables are known.
+pub fn PieceStreams.ready(move streams: PieceStreams, words: rhumb_tile.Words) -> ReadyPiece fails { Unfit } {
+    let PieceStreams { piece, base, made_from, lanes } = move streams
+    let start: Vec<u8> = []
+    if base is .Some(list) {
+        push_varint(mut start, list.len())
+        for id in list { push_bytes_of(mut start, id.to_u64(), 4) }
+    }
+    if piece.grows { push_bytes_of(mut start, made_from.to_u64(), 4) }
+    let languages = lanes[0].languages.clone()
+    let made: Vec<ReadyLane> = []
+    for lane in move lanes { made.push((move lane).ready(words)?) }
+    ReadyPiece { start, languages, lanes: made }
+}
+
+priv fn LaneStreams.ready(move lane: LaneStreams, words: rhumb_tile.Words) -> ReadyLane fails { Unfit } {
+    let names = lane.pack_names(words)
+    let LaneStreams { shapes, drawing, other, ids, speech, .. } = move lane
+    let spoken: Vec<ReadyPart> = []
+    for each in move speech {
+        let texts = pack_texts(words, each.texts)?
+        spoken.push(ReadyPart { texts, streams: [each.out] })
+    }
+    let (drawing_texts, other_texts) = (pack_texts(words, drawing.texts)?, pack_texts(words, other.texts)?)
+    ReadyLane {
+        names, speech: spoken,
+        drawing: ReadyPart { texts: drawing_texts, streams: [shapes, drawing.out] },
+        other: ReadyPart { texts: other_texts, streams: [other.out, ids] },
+    }
+}
+
+/// Texts, with how long they are as the head.
+priv fn pack_texts(words: rhumb_tile.Words, texts: Vec<rhumb_tile.Cell>) -> Packed fails { Unfit } {
+    let plain: Vec<u8> = []
+    for cell in texts { push_json(mut plain, cell, words)? }
+    fits(plain.len() <= rhumb_tile.TEXT_BYTES_MOST, "a piece has more than 64 MiB of text")?
+    let head: Vec<u8> = []
+    push_varint(mut head, plain.len())
+    if plain.len() == 0 { return Packed { head, body: plain } }
+    let small = std.compress.deflate.deflate_level(plain, 9)
+    let packs = small.len() < plain.len()
+    push_varint(mut head, if packs { small.len() } else { 0 })
+    Packed { head, body: if packs { small } else { plain } }
+}
+
+/// About how many bytes of memory it takes.
+pub fn ReadyPiece.size(piece: ReadyPiece) -> u64 {
+    let size = piece.start.len()
+    for lane in piece.lanes {
+        size += lane.names.len() + lane.drawing.size() + lane.other.size()
+        for each in lane.speech { size += each.size() }
+    }
+    size
+}
+
+priv fn ReadyPart.size(part: ReadyPart) -> u64 {
+    let size = part.texts.body.len()
+    for each in part.streams { size += 3 * each.symbols.len() + each.plain.len() }
+    size
+}
+
+/// `languages` says whether the map has language parts at all.
+pub fn ReadyPiece.pack(piece: ReadyPiece, learned: Learned, languages: bool) -> PackedPiece fails { Unfit } {
+    let drawing = piece.start.clone()
+    let (front, back): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
+    for lane in piece.lanes {
+        front.push(lane.drawing.pack(learned, [.Shapes, .Drawing], lane.names))
+        back.push(lane.other.pack(learned, [.Other, .Other], []))
+    }
+    push_lanes(mut drawing, front)
+    let sum = std.hash.crc32(drawing).to_u64()
+    let other: Vec<u8> = []
+    push_bytes_of(mut other, sum, 4)
+    let speech: Vec<u8> = []
+    if languages {
+        push_varint(mut other, piece.languages.len())
+        let last: u64 = 0
+        for i in 0..piece.languages.len() {
+            let parts: Vec<Vec<u8>> = []
+            for lane in piece.lanes { parts.push(lane.speech[i].pack(learned, [.Other], [])) }
+            let start = speech.len()
+            push_bytes_of(mut speech, sum, 4)
+            push_lanes(mut speech, parts)
+            fits(speech.len() - start <= rhumb_tile.HALF_MOST, "a language part is larger than 64 MiB")?
+            push_varint(mut other, piece.languages[i] - last)
+            push_varint(mut other, speech.len() - start)
+            last = piece.languages[i]
+        }
+    }
+    push_lanes(mut other, back)
+    fits(drawing.len() <= rhumb_tile.HALF_MOST && other.len() <= rhumb_tile.HALF_MOST, "half a piece is larger than 64 MiB")?
+    PackedPiece { drawing, other, speech }
+}
+
+/// The lengths of all lanes but the last, then the lanes.
+priv fn push_lanes(mut out: Vec<u8>, lanes: Vec<Vec<u8>>) {
+    for i in 0..lanes.len() - 1 { push_varint(mut out, lanes[i].len()) }
+    for lane in lanes { out.push_bytes(lane) }
+}
+
+/// The lengths of the texts, the heads of the streams, `names`, the texts, and the streams.
+priv fn ReadyPart.pack(part: ReadyPart, learned: Learned, kinds: Vec<Kind>, names: Vec<u8>) -> Vec<u8> {
+    let streams: Vec<Packed> = []
+    for i in 0..kinds.len() { streams.push(learned.pack_stream(part.streams[i], kinds[i])) }
+    let out = part.texts.head.clone()
+    for each in streams { out.push_bytes(each.head) }
+    out.push_bytes(names)
+    out.push_bytes(part.texts.body)
+    for each in streams { out.push_bytes(each.body) }
+    out
+}

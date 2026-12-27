@@ -114,10 +114,7 @@ priv fn ColumnWriter.values(
             numbers.push(value)
         }
     }
-    let sorted = keys.clone()
-    sorted.sort_by { a, b => a.kind.cmp(b.kind).then(a.bits.cmp(b.bits)) }
-    let kinds: u64 = 0
-    for i in 0..sorted.len() { if i == 0 || sorted[i] != sorted[i - 1] { kinds += 1 } }
+    let kinds = different(keys)
     if kinds > 2 && numbers.len() == rows.len() {
         let as_texts = text_bits(keys, numbers)?
         if as_decimals(numbers)? is .Some(sent) {
@@ -133,6 +130,19 @@ priv fn ColumnWriter.values(
     let style = text_style(kinds, count, is_name)
     out.sym(256, style)
     w.words(mut out, mut texts, above, style, column.cells, rows)?
+}
+
+/// How many different values there are.
+priv fn different(keys: Vec<TextKey>) -> u64 {
+    let found: u64 = 0
+    // Texts, numbers and flags. Sorting plain numbers is much faster than sorting keys.
+    for kind in 1..4 {
+        let bits: Vec<u64> = []
+        for key in keys { if key.kind == kind { bits.push(key.bits) } }
+        bits.sort()
+        for i in 0..bits.len() { if i == 0 || bits[i] != bits[i - 1] { found += 1 } }
+    }
+    found
 }
 
 /// About how many bits a column of numbers takes as texts, the texts themselves included.

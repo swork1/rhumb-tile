@@ -1,4 +1,4 @@
-/// The pieces of a map, and their bytes (sections 3 and 4 of the spec).
+/// What is in the pieces of a map (section 3 of the spec).
 namespace rhumb_tile_writer
 
 /// A piece before it is packed.
@@ -9,14 +9,6 @@ pub struct PieceStreams {
     /// The id of the tile above, or 0 when there is none.
     made_from: u32,
     lanes: Vec<LaneStreams>,
-}
-
-/// The bytes of a piece.
-pub struct PackedPiece {
-    pub drawing: Vec<u8>,
-    pub other: Vec<u8>,
-    /// All language parts, one after another.
-    pub speech: Vec<u8>,
 }
 
 /// All pieces that begin at a place, the landing piece first.
@@ -87,72 +79,4 @@ pub fn PieceStreams.count(streams: PieceStreams, mut counts: Counts) {
         counts.add(lane.ids, .Other)
         for each in lane.speech { counts.add(each.out, .Other) }
     }
-}
-
-pub fn PieceStreams.pack(streams: PieceStreams, learned: Learned, words: rhumb_tile.Words, languages: bool) -> PackedPiece fails { Unfit } {
-    let drawing: Vec<u8> = []
-    if streams.base is .Some(list) {
-        push_varint(mut drawing, list.len())
-        for id in list { push_bytes_of(mut drawing, id.to_u64(), 4) }
-    }
-    if streams.piece.grows { push_bytes_of(mut drawing, streams.made_from.to_u64(), 4) }
-    let (front, back): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
-    for lane in streams.lanes {
-        let names = lane.pack_names(words)
-        front.push(pack_lane(words, lane.drawing.texts, [
-            learned.pack_stream(lane.shapes, .Shapes), learned.pack_stream(lane.drawing.out, .Drawing),
-        ], names)?)
-        back.push(pack_lane(words, lane.other.texts, [
-            learned.pack_stream(lane.other.out, .Other), learned.pack_stream(lane.ids, .Other),
-        ], [])?)
-    }
-    push_lanes(mut drawing, front)
-    let sum = std.hash.crc32(drawing).to_u64()
-    let other: Vec<u8> = []
-    push_bytes_of(mut other, sum, 4)
-    let speech: Vec<u8> = []
-    if languages {
-        let used = streams.lanes[0].languages.view_of()
-        push_varint(mut other, used.len())
-        let last: u64 = 0
-        for i in 0..used.len() {
-            let parts: Vec<Vec<u8>> = []
-            for lane in streams.lanes {
-                parts.push(pack_lane(words, lane.speech[i].texts, [learned.pack_stream(lane.speech[i].out, .Other)], [])?)
-            }
-            let start = speech.len()
-            push_bytes_of(mut speech, sum, 4)
-            push_lanes(mut speech, parts)
-            fits(speech.len() - start <= rhumb_tile.HALF_MOST, "a language part is larger than 64 MiB")?
-            push_varint(mut other, used[i] - last)
-            push_varint(mut other, speech.len() - start)
-            last = used[i]
-        }
-    }
-    push_lanes(mut other, back)
-    fits(drawing.len() <= rhumb_tile.HALF_MOST && other.len() <= rhumb_tile.HALF_MOST, "half a piece is larger than 64 MiB")?
-    PackedPiece { drawing, other, speech }
-}
-
-/// The lengths of all lanes but the last, then the lanes.
-priv fn push_lanes(mut out: Vec<u8>, lanes: Vec<Vec<u8>>) {
-    for i in 0..lanes.len() - 1 { push_varint(mut out, lanes[i].len()) }
-    for lane in lanes { out.push_bytes(lane) }
-}
-
-/// A lane: the lengths of its texts, the heads of its streams, `names`, the texts, and the streams.
-priv fn pack_lane(words: rhumb_tile.Words, texts: Vec<rhumb_tile.Cell>, streams: Vec<Packed>, names: Vec<u8>) -> Vec<u8> fails { Unfit } {
-    let plain: Vec<u8> = []
-    for cell in texts { push_json(mut plain, cell, words)? }
-    fits(plain.len() <= rhumb_tile.TEXT_BYTES_MOST, "a piece has more than 64 MiB of text")?
-    let out: Vec<u8> = []
-    push_varint(mut out, plain.len())
-    let small = if plain.len() > 0 { std.compress.deflate.deflate_level(plain, 9) } else { [] }
-    let packs = small.len() < plain.len()
-    if plain.len() > 0 { push_varint(mut out, if packs { small.len() } else { 0 }) }
-    for each in streams { out.push_bytes(each.head) }
-    out.push_bytes(names)
-    out.push_bytes(if packs { small } else { plain })
-    for each in streams { out.push_bytes(each.body) }
-    out
 }

@@ -106,6 +106,7 @@ fn large_map(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words) -> Vec<u8> 
 
 - `read_tiles` and `save` are yours. `places` are those of all tiles. The words can be new ones for every piece.
 - The first round learns the [tables](../SPEC.md#the-tables). In a map with more than 16,384 pieces it takes that many, spread over the map.
+- The writer keeps up to 64 MiB of the pieces that it counted. For those, `maker.needs` gives no tiles in the second round.
 - The file is `finished.start`, then the `drawing` of all pieces in the order of `finished.order`, then `other` of all of them, then `speech` of all of them.
 
 ## Settings

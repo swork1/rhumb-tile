@@ -47,25 +47,40 @@ pub fn Learned.pack_stream(learned: Learned, s: Symbols, kind: Kind) -> Packed {
 
 /// The contexts where another table saves more than naming it costs, going up.
 priv fn changes_for(s: Symbols, odds: Odds, uses: Vec<u8>) -> Vec<Change> {
-    let all = s.sorted()
+    // What each context costs with its usual table. None can save more than that.
+    let usual: Vec<f64> = Vec.filled(uses.len(), 0.0)
+    for i in 0..s.symbols.len() {
+        let context = s.contexts[i].to_u64()
+        usual[context] += odds.prices[uses[context].to_u64() * 256 + s.symbols[i].to_u64()]
+    }
+    // How often each symbol comes in the other contexts.
+    let place_of: Vec<Option<u64>> = Vec.filled(uses.len(), .None)
+    let counts: Vec<Vec<f64>> = []
+    let contexts: Vec<u64> = []
+    for context in 0..uses.len() {
+        if usual[context] <= CHANGE_BITS { continue }
+        place_of[context] = .Some(contexts.len())
+        contexts.push(context)
+        counts.push(Vec.filled(256, 0.0))
+    }
+    for i in 0..s.symbols.len() {
+        if place_of[s.contexts[i].to_u64()] is .Some(place) { counts[place][s.symbols[i].to_u64()] += 1.0 }
+    }
     let changes: Vec<Change> = []
     let tables = odds.tables()
-    let start: u64 = 0
-    while start < all.len() {
-        let context = (all[start] >> 8).to_u64()
+    for i in 0..contexts.len() {
         let bits: Vec<f64> = Vec.filled(tables, 0.0)
-        let at = start
-        while at < all.len() && (all[at] >> 8).to_u64() == context {
-            let symbol = (all[at] & 255).to_u64()
-            for table in 0..tables { bits[table] += odds.prices[table * 256 + symbol] }
-            at += 1
+        for symbol in 0..256 {
+            let count = counts[i][symbol]
+            if count == 0.0 { continue }
+            let prices = odds.by_symbol.view_of()[symbol * tables..(symbol + 1) * tables]
+            for table in 0..tables { bits[table] += count * prices[table] }
         }
         let best: u64 = 0
         for table in 1..tables {
             if bits[table] < bits[best] { best = table }
         }
-        if bits[best] + CHANGE_BITS < bits[uses[context].to_u64()] { changes.push(Change { context, table: best }) }
-        start = at
+        if bits[best] + CHANGE_BITS < bits[uses[contexts[i]].to_u64()] { changes.push(Change { context: contexts[i], table: best }) }
     }
     changes
 }

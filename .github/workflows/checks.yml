@@ -35,3 +35,15 @@ jobs:
         run: git clone -q "$REPO_URL" . && git fetch -q origin "$HEAD_SHA" && git checkout -q --detach "$HEAD_SHA"
       - name: Check, lint, and test
         run: scripts/check.sh
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # Git Bash
+    steps:
+      - name: Check out the pull request
+        run: git clone -q "$REPO_URL" . && git fetch -q origin "$HEAD_SHA" && git checkout -q --detach "$HEAD_SHA"
+      - name: Check, lint, and test
+        run: scripts/check.sh

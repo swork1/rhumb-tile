@@ -17,7 +17,7 @@ pub struct Pair {
 }
 
 fn Pair.of(bytes: Vec<u8>) -> Pair fails { rhumb_tile.Bad } {
-    let file = rhumb_tile.MapFile.open(bytes)?
+    let file = rhumb_tile.MapFile.open(bytes.clone())?
     let found: Vec<PieceBytes> = []
     for piece in [
         rhumb_tile.Piece { place: rhumb_tile.Place { z: 0, x: 0, y: 0 }, grows: false },

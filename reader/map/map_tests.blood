@@ -1,7 +1,7 @@
 namespace rhumb_tile
 
 fn read_all(bytes: [u8]) -> u64 fails { Bad } {
-    let map = Map.open(bytes)?
+    let map = Map.open(bytes.to_vec())?
     let tiles: u64 = 0
     for way in [Way.Landing, Way.Growth] {
         for place in map.places(way)? { if map.tile(place, way)? is .Some(_) { tiles += 1 } }

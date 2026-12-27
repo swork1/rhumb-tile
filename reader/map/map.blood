@@ -23,16 +23,16 @@ pub struct Map {
 }
 
 /// Opens a map from the whole file.
-pub fn Map.open(bytes: [u8]) -> Map fails { Bad } {
-    let file = MapFile.open(bytes)?
+pub fn Map.open(move bytes: Vec<u8>) -> Map fails { Bad } {
+    let file = MapFile.open(move bytes)?
     let wanted = Wanted.everything(file.about)
     Map { file, words: Words.new(), wanted, pieces: [], numbers: std.BTreeMap.new(), tile_ids: std.BTreeMap.new() }
 }
 
 /// Opens a map from its first bytes, at least up to the end of the tables; [[FileHead.read]] says where that is.
-/// [[Map.needs]] says which other bytes a tile needs, and [[Map.give]] takes them.
-pub fn Map.open_start(start: [u8]) -> Map fails { Bad } {
-    let file = MapFile.open_start(start)?
+/// [[Map.needs]] says which other bytes a tile needs, and [[Map.give]] takes them. The map keeps the bytes itself.
+pub fn Map.open_start(move start: Vec<u8>) -> Map fails { Bad } {
+    let file = MapFile.open_start(move start)?
     let wanted = Wanted.everything(file.about)
     Map { file, words: Words.new(), wanted, pieces: [], numbers: std.BTreeMap.new(), tile_ids: std.BTreeMap.new() }
 }

@@ -4,10 +4,10 @@ namespace check_samples
 /// Reads every tile both ways from the start of the file and the parts that the map asks for: first only what it
 /// takes to draw, then the rest. Gives what is wrong, if anything.
 pub fn check_in_parts(bytes: [u8], right: RightTiles) -> Option<str> fails { rhumb_tile.Bad } {
-    let all = rhumb_tile.Map.open(bytes)?
+    let all = rhumb_tile.Map.open(bytes.to_vec())?
     let start = rhumb_tile.FileHead.read(bytes)?.tables.end
     for way in [rhumb_tile.Way.Landing, rhumb_tile.Way.Growth] {
-        let map = rhumb_tile.Map.open_start(bytes[..start])?
+        let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?
         if list_places(bytes, start, way)? != all.places(way)? { return .Some("the places are different when it is read in parts") }
         for place in all.places(way)? {
             for wanted in [rhumb_tile.Wanted.drawing(), rhumb_tile.Wanted.everything(all.file.about)] {
@@ -28,7 +28,7 @@ pub fn check_in_parts(bytes: [u8], right: RightTiles) -> Option<str> fails { rhu
 
 /// Every place that has a tile at or under it, from the first zoom down.
 priv fn list_places(bytes: [u8], start: u64, way: rhumb_tile.Way) -> Vec<rhumb_tile.Place> fails { rhumb_tile.Bad } {
-    let map = rhumb_tile.Map.open_start(bytes[..start])?
+    let map = rhumb_tile.Map.open_start(bytes[..start].to_vec())?
     map.wanted = rhumb_tile.Wanted.drawing()
     let first: u64 = map.file.about.min
     let places: Vec<rhumb_tile.Place> = []

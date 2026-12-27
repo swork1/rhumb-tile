@@ -2,7 +2,7 @@
 namespace check_samples
 
 pub fn rewrite(bytes: [u8]) -> Vec<u8> fails { rhumb_tile.Bad, rhumb_tile_writer.Unfit } {
-    let map = rhumb_tile.Map.open(bytes)?
+    let map = rhumb_tile.Map.open(bytes.to_vec())?
     let settings = rhumb_tile_writer.Settings.whole(map.file.about.min, map.file.about.max)
     settings.lanes = map.file.about.lanes
     settings.languages = map.file.about.languages.clone()

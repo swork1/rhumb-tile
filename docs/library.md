@@ -18,8 +18,8 @@ Then run `blood pkg lock`. `caps: []` means that they cannot touch your files, t
 ## Read a whole map
 
 ```blood
-fn count_features(file: [u8], place: rhumb_tile.Place) -> u64 fails { rhumb_tile.Bad } {
-    let map = rhumb_tile.Map.open(file)?
+fn count_features(move file: Vec<u8>, place: rhumb_tile.Place) -> u64 fails { rhumb_tile.Bad } {
+    let map = rhumb_tile.Map.open(move file)?
     let .Some(number) = map.tile(place, .Landing)? else { return 0 }
     let count: u64 = 0
     for lane in map.lanes(number) {
@@ -30,6 +30,7 @@ fn count_features(file: [u8], place: rhumb_tile.Place) -> u64 fails { rhumb_tile
 }
 ```
 
+- The map keeps the bytes. Give it a `clone()` if you need them too.
 - A broken file gives a `Bad` that says why.
 - Names and texts are numbers. `map.words.text(number)` gives the text.
 - `map.places(.Landing)` lists the places that have a tile at or under them.

@@ -59,10 +59,15 @@ pub fn Map.tile(mut map: Map, place: Place, way: Way) -> Option<u64> fails { Bad
 pub fn Map.lanes(map: Map, number: u64) -> [Lane] { map.pieces[number].lanes }
 
 /// What there is at a place: whether it has a tile, and which places below have something. `.None` when nothing is at
-/// or under it. This reads no more than the drawing halves; [[Map.needs]] says which when `wanted` is only those.
+/// or under it. This needs no more than the drawing halves; [[Map.needs]] says which when `wanted` is only those.
+/// A tile that is stored whole is not read for it, so if that is damaged, only [[Map.tile]] says so.
 pub fn Map.spot(mut map: Map, place: Place, way: Way) -> Option<Spot> fails { Bad } {
     if !map.can_have(place) { return .None }
     let piece = home(map.file.about, place, way)
+    if !piece.grows && !map.numbers.contains(with_way(piece.key(), way)) {
+        let .Some(at) = map.file.find(piece)? else { return .None }
+        return .Some(first_spot(map.file, mut map.words, piece, open_drawing(map.file, piece, at.drawing)?.lanes[0])?)
+    }
     let .Some(number) = map.piece(piece, way, Wanted.drawing())? else { return .None }
     map.pieces[number].lanes[0].spot(place)
 }

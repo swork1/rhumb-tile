@@ -3,10 +3,10 @@
 Package {
     name: "check-samples"
     entry: "check_samples.main"
-    caps: [.Env, .Fs, .Stdio]
+    caps: [.Env, .Fs, .Scheduler, .Stdio]
     deps: [
         Dep { name: "rhumb_tile", caps: [] }
-        Dep { name: "rhumb_tile_writer", caps: [] }
+        Dep { name: "rhumb_tile_writer", caps: [.Scheduler] }
         Dep { name: "zip", source: .Blood, caps: [] }
     ]
 }

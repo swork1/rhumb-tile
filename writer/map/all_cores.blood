@@ -29,6 +29,7 @@ enum Slot {
     Kept(ReadyPiece),
     Streams(Gathered),
     Ready(ReadyPiece),
+    Unready(Unfit),
     Done(PackedPiece),
     Bad(Unfit),
 }
@@ -97,6 +98,7 @@ pub fn MapMaker.count_all<E>(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Pla
             }
         }
         gather_slots(mut slots, maker.about, maker.places, maker.settings)
+        // Count in the order of MapMaker.count, up to the first piece that could not be gathered.
         for i in 0..slots.len() {
             if maker.uncounted == 0 { fail Failed { number: .Some(batch[i]), why: "a piece is counted that need not be" } }
             let old = std.mem.replace(mut slots[i], Slot.Empty)
@@ -106,23 +108,32 @@ pub fn MapMaker.count_all<E>(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Pla
                     maker.uncounted -= 1
                     let _ = std.mem.replace(mut slots[i], Slot.Streams(g))
                 }
-                .Bad(bad) => fail Failed { number: .Some(batch[i]), why: bad.why },
+                .Bad(bad) => {
+                    let _ = std.mem.replace(mut slots[i], Slot.Bad(bad))
+                    break
+                }
                 other => { let _ = std.mem.replace(mut slots[i], other) }
             }
         }
         if maker.room > 0 { ready_slots(mut slots) }
+        // Report the first failure, and keep the ready pieces, in the order of MapMaker.count. Once there is no room
+        // left, MapMaker.count makes no later piece ready either, so their errors are not reported.
         for i in 0..slots.len() {
-            if maker.room == 0 { break }
             let old = std.mem.replace(mut slots[i], Slot.Empty)
             match move old {
+                .Bad(bad) => fail Failed { number: .Some(batch[i]), why: bad.why },
+                .Unready(bad) => {
+                    if maker.room > 0 { fail Failed { number: .Some(batch[i]), why: bad.why } }
+                }
                 .Ready(ready) => {
-                    let size = ready.size()
-                    if size > maker.room { maker.room = 0 } else {
-                        maker.room -= size
-                        maker.kept.insert(batch[i], ready)
+                    if maker.room > 0 {
+                        let size = ready.size()
+                        if size > maker.room { maker.room = 0 } else {
+                            maker.room -= size
+                            maker.kept.insert(batch[i], ready)
+                        }
                     }
                 }
-                .Bad(bad) => fail Failed { number: .Some(batch[i]), why: bad.why },
                 _ => {}
             }
         }
@@ -263,7 +274,7 @@ priv fn ready_slot(mut slot: Slot) {
             let made = ready_work(move gathered)
             let _ = std.mem.replace(mut slot, match made {
                 .Ok(ready) => Slot.Ready(ready),
-                .Err(why) => Slot.Bad(why),
+                .Err(why) => Slot.Unready(why),
             })
         }
         .Bad(why) => { let _ = std.mem.replace(mut slot, Slot.Bad(why)) }

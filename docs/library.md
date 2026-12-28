@@ -9,11 +9,11 @@ In the `package.blood` of your program, with the commit you want to stay on in p
 ```blood
 deps: [
     Dep { name: "rhumb_tile", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "reader" }, caps: [] }
-    Dep { name: "rhumb_tile_writer", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "writer" }, caps: [] }
+    Dep { name: "rhumb_tile_writer", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "writer" }, caps: [.Scheduler] }
 ]
 ```
 
-Then run `blood pkg lock`. `caps: []` means that they cannot touch your files, the network, or anything else.
+Then run `blood pkg lock`. The writer needs `.Scheduler`, to use the processor cores; with only that, it cannot touch your files, the network, or anything else. Your package's own `caps` must include `.Scheduler` too, unless you leave `caps` out. The reader needs nothing, so `caps: []` means that it cannot touch your files, the network, or anything else either.
 
 ## Read a whole map
 
@@ -135,7 +135,7 @@ fn large_map_on_all_cores(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words
 - A failure of a piece is a `Failed` with its `number` and `why`; `number` is `.None` when the map itself is wrong. An error of `take` comes back as your own error type.
 - `bytes` is how many bytes of tile data the piece's tiles came from, so that a batch stays small. Each `PieceWork` owns its `Words`; the example clones one to keep it short.
 - With no threads to give, `needs { std.tasks.Tasks }` is the only change: your program provides `std.tasks.PoolTasks`, or `std.tasks.Tasks.Deterministic` in tests.
-- These two need the `.Scheduler` capability: add `.Scheduler` to the `caps` of the writer dependency and to your package's `caps`. The other functions need nothing new.
+- These two start threads, so the writer dependency needs `.Scheduler`, as shown above. `write_map` and the older `MapMaker` methods start no threads, but the writer package still needs `.Scheduler` for your program to build.
 
 ## Settings
 

@@ -1,7 +1,7 @@
 /// Writes Rhumb Tile maps, from tiles to the bytes of the file. The rules are in SPEC.md.
 Package {
     name: "rhumb_tile_writer"
-    caps: []
+    caps: [.Scheduler]
     deps: [
         Dep { name: "rhumb_tile", caps: [] }
     ]

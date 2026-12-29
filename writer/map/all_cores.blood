@@ -1,0 +1,348 @@
+/// Counting and packing pieces on all cores at once, a batch of about 2 MiB of tiles at a time.
+namespace rhumb_tile_writer
+
+/// A piece that could not be made, and which piece it was. `number` is `.None` when the failure is of the map itself.
+pub struct Failed {
+    pub number: Option<u64>,
+    pub why: str,
+}
+
+/// The tiles of one piece, as the caller has them: the words that their texts are numbered in, the tiles, and how many
+/// bytes of tile data they took.
+pub struct PieceWork {
+    pub words: rhumb_tile.Words,
+    pub tiles: Vec<rhumb_tile.Tile>,
+    /// How many bytes of tile data these tiles came from. A batch holds about 2 MiB of them.
+    pub bytes: u64,
+}
+
+/// How many pieces each core takes on at once.
+const FOR_EACH: u64 = 32
+
+/// How many bytes of tiles a batch holds at most, unless it has only one piece.
+const BATCH_BYTES: u64 = 1 << 21
+
+/// A piece while a batch of them is worked on.
+enum Slot {
+    Empty,
+    Work { piece: rhumb_tile.Piece, work: PieceWork },
+    Kept(ReadyPiece),
+    Streams(Gathered),
+    Ready(ReadyPiece),
+    Unready(Unfit),
+    Done(PackedPiece),
+    Bad(Unfit),
+}
+
+/// A piece gathered from its tiles, before it is ready to be packed.
+struct Gathered {
+    streams: PieceStreams,
+    words: rhumb_tile.Words,
+}
+
+/// Counts every piece that [[MapMaker.to_count]] names, on all cores, in the order of [[MapMaker.count]].
+/// `take` gives the tiles of one piece: its number, and the places that [[MapMaker.needs]] lists for it.
+/// Fails with [[Failed]] saying which piece could not be counted, or with the error of `take`.
+pub fn MapMaker.count_all<E>(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, E> from {}) -> Result<(), E> needs { std.tasks.Tasks } fails { Failed } {
+    let numbers = maker.to_count()
+    if numbers.len() == 0 { return .Ok(()) }
+    if std.tasks.Tasks.width() == 1 {
+        for number in numbers {
+            if maker.uncounted == 0 { fail Failed { number: .Some(number), why: "a piece is counted that need not be" } }
+            let work = match take(number, maker.needs(number)) {
+                .Ok(w) => w,
+                .Err(e) => return .Err(e),
+            }
+            let gathered = match gather_work(maker.about, maker.places, maker.settings, piece_of(maker, number), move work) {
+                .Ok(g) => g,
+                .Err(bad) => fail Failed { number: .Some(number), why: bad.why },
+            }
+            gathered.streams.count(mut maker.counts)
+            maker.uncounted -= 1
+            if maker.room == 0 { continue }
+            let ready = match ready_work(move gathered) {
+                .Ok(r) => r,
+                .Err(bad) => fail Failed { number: .Some(number), why: bad.why },
+            }
+            let size = ready.size()
+            if size > maker.room { maker.room = 0 } else {
+                maker.room -= size
+                maker.kept.insert(number, ready)
+            }
+        }
+        return .Ok(())
+    }
+    let from: u64 = 0
+    while from < numbers.len() {
+        if maker.uncounted == 0 { fail Failed { number: .Some(numbers[from]), why: "a piece is counted that need not be" } }
+        let slots: Vec<Slot> = []
+        let batch: Vec<u64> = []
+        let bytes: u64 = 0
+        let most = std.tasks.Tasks.width() * FOR_EACH
+        let stopped: Option<u64> = .None
+        let failed: Option<E> = .None
+        while from < numbers.len() && batch.len() < most && (batch.len() == 0 || bytes < BATCH_BYTES) {
+            let number = numbers[from]
+            match take(number, maker.needs(number)) {
+                .Ok(work) => {
+                    bytes += work.bytes
+                    slots.push(Slot.Work { piece: piece_of(maker, number), work })
+                    batch.push(number)
+                    from += 1
+                }
+                .Err(e) => {
+                    stopped = .Some(number)
+                    failed = .Some(e)
+                    break
+                }
+            }
+        }
+        gather_slots(mut slots, maker.about, maker.places, maker.settings)
+        // Count in the order of MapMaker.count, up to the first piece that could not be gathered.
+        for i in 0..slots.len() {
+            if maker.uncounted == 0 { fail Failed { number: .Some(batch[i]), why: "a piece is counted that need not be" } }
+            let old = std.mem.replace(mut slots[i], Slot.Empty)
+            match move old {
+                .Streams(g) => {
+                    g.streams.count(mut maker.counts)
+                    maker.uncounted -= 1
+                    let _ = std.mem.replace(mut slots[i], Slot.Streams(g))
+                }
+                .Bad(bad) => {
+                    let _ = std.mem.replace(mut slots[i], Slot.Bad(bad))
+                    break
+                }
+                other => { let _ = std.mem.replace(mut slots[i], other) }
+            }
+        }
+        if maker.room > 0 { ready_slots(mut slots) }
+        // Report the first failure, and keep the ready pieces, in the order of MapMaker.count. Once there is no room
+        // left, MapMaker.count makes no later piece ready either, so their errors are not reported.
+        for i in 0..slots.len() {
+            let old = std.mem.replace(mut slots[i], Slot.Empty)
+            match move old {
+                .Bad(bad) => fail Failed { number: .Some(batch[i]), why: bad.why },
+                .Unready(bad) => {
+                    if maker.room > 0 { fail Failed { number: .Some(batch[i]), why: bad.why } }
+                }
+                .Ready(ready) => {
+                    if maker.room > 0 {
+                        let size = ready.size()
+                        if size > maker.room { maker.room = 0 } else {
+                            maker.room -= size
+                            maker.kept.insert(batch[i], ready)
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if stopped is .Some(_) { if failed is .Some(e) { return .Err(e) } }
+    }
+    .Ok(())
+}
+
+/// Packs every piece, from 0 to [[MapMaker.len]], on all cores, in the order of [[MapMaker.pack]].
+/// `take` gives the tiles of one piece: its number, and the places that [[MapMaker.needs]] lists for it. It is asked
+/// only for pieces that were not kept. `put` gets each packed piece, in the order of the pieces, on the calling
+/// thread. Fails with [[Failed]] saying which piece could not be packed, or with the error of `take`.
+pub fn MapMaker.pack_all<E>(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, E> from {}, put: (u64, PackedPiece) -> Result<(), E> from {}) -> Result<(), E> needs { std.tasks.Tasks } fails { Failed } {
+    learn_tables(mut maker) catch { Unfit { why } => fail Failed { number: .None, why } }
+    let .Some(learned) = maker.learned else { fail Failed { number: .None, why: "there are no tables" } }
+    let languages = maker.settings.languages.len() > 0
+    let all = maker.len()
+    if std.tasks.Tasks.width() == 1 {
+        for number in 0..all {
+            if maker.sizes.list[number][0] != 0 { fail Failed { number: .Some(number), why: "a piece is packed twice" } }
+            let piece: PackedPiece = if maker.kept.contains(number) {
+                let ready = maker.kept.remove(number) ?? fail Failed { number: .Some(number), why: "a kept piece is missing" }
+                match pack_ready(ready, learned, languages) {
+                    .Ok(p) => p,
+                    .Err(bad) => fail Failed { number: .Some(number), why: bad.why },
+                }
+            } else {
+                let work = match take(number, maker.needs(number)) {
+                    .Ok(w) => w,
+                    .Err(e) => return .Err(e),
+                }
+                match pack_fresh(maker.about, maker.places, maker.settings, piece_of(maker, number), move work, learned, languages) {
+                    .Ok(p) => p,
+                    .Err(bad) => fail Failed { number: .Some(number), why: bad.why },
+                }
+            }
+            maker.sizes.list[number] = [piece.drawing.len(), piece.other.len(), piece.speech.len()]
+            maker.unpacked -= 1
+            let given: Result<(), E> = put(number, piece)
+            match given { .Ok(_) => {}, .Err(e) => return .Err(e) }
+        }
+        return .Ok(())
+    }
+    let from: u64 = 0
+    while from < all {
+        let slots: Vec<Slot> = []
+        let batch: Vec<u64> = []
+        let bytes: u64 = 0
+        let most = std.tasks.Tasks.width() * FOR_EACH
+        let stopped: Option<Failed> = .None
+        let failed: Option<E> = .None
+        while from < all && batch.len() < most && (batch.len() == 0 || bytes < BATCH_BYTES) {
+            let number = from
+            if maker.sizes.list[number][0] != 0 {
+                stopped = .Some(Failed { number: .Some(number), why: "a piece is packed twice" })
+                break
+            }
+            if maker.kept.contains(number) {
+                let ready = maker.kept.remove(number) ?? fail Failed { number: .Some(number), why: "a kept piece is missing" }
+                slots.push(Slot.Kept(ready))
+                batch.push(number)
+                from += 1
+            } else {
+                match take(number, maker.needs(number)) {
+                    .Ok(work) => {
+                        bytes += work.bytes
+                        slots.push(Slot.Work { piece: piece_of(maker, number), work })
+                        batch.push(number)
+                        from += 1
+                    }
+                    .Err(e) => {
+                        failed = .Some(e)
+                        break
+                    }
+                }
+            }
+        }
+        pack_slots(mut slots, maker.about, maker.places, maker.settings, learned, languages)
+        for i in 0..slots.len() {
+            let old = std.mem.replace(mut slots[i], Slot.Empty)
+            match move old {
+                .Done(piece) => {
+                    maker.sizes.list[batch[i]] = [piece.drawing.len(), piece.other.len(), piece.speech.len()]
+                    maker.unpacked -= 1
+                    let given: Result<(), E> = put(batch[i], piece)
+                    match given { .Ok(_) => {}, .Err(e) => return .Err(e) }
+                }
+                .Bad(bad) => fail Failed { number: .Some(batch[i]), why: bad.why },
+                _ => {}
+            }
+        }
+        if stopped is .Some(failure) { fail failure }
+        if failed is .Some(e) { return .Err(e) }
+    }
+    .Ok(())
+}
+
+/// Gathers every piece in a batch from its tiles.
+priv fn gather_slots(mut slots: Vec<Slot>, about: rhumb_tile.Description, places: Places, settings: Settings) needs { std.tasks.Tasks } {
+    if slots.len() == 1 {
+        gather_slot(mut slots[0], about, places, settings)
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut slots[..], 1, { (_chunk: u64, mut some: [Slot]) -> () =>
+        for item in mut some { gather_slot(mut item, about, places, settings) }
+    })
+}
+
+priv fn gather_slot(mut slot: Slot, about: rhumb_tile.Description, places: Places, settings: Settings) {
+    let old = std.mem.replace(mut slot, Slot.Empty)
+    match old {
+        .Work { piece, work } => {
+            let made = gather_work(about, places, settings, piece, move work)
+            let _ = std.mem.replace(mut slot, match made {
+                .Ok(gathered) => Slot.Streams(gathered),
+                .Err(why) => Slot.Bad(why),
+            })
+        }
+        _ => {}
+    }
+}
+
+/// Does all that can be done before the tables are known for every gathered piece in a batch.
+priv fn ready_slots(mut slots: Vec<Slot>) needs { std.tasks.Tasks } {
+    if slots.len() == 1 {
+        ready_slot(mut slots[0])
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut slots[..], 1, { (_chunk: u64, mut some: [Slot]) -> () =>
+        for item in mut some { ready_slot(mut item) }
+    })
+}
+
+priv fn ready_slot(mut slot: Slot) {
+    let old = std.mem.replace(mut slot, Slot.Empty)
+    match old {
+        .Streams(gathered) => {
+            let made = ready_work(move gathered)
+            let _ = std.mem.replace(mut slot, match made {
+                .Ok(ready) => Slot.Ready(ready),
+                .Err(why) => Slot.Unready(why),
+            })
+        }
+        .Bad(why) => { let _ = std.mem.replace(mut slot, Slot.Bad(why)) }
+        other => { let _ = std.mem.replace(mut slot, other) }
+    }
+}
+
+/// Packs every piece in a batch with the tables.
+priv fn pack_slots(mut slots: Vec<Slot>, about: rhumb_tile.Description, places: Places, settings: Settings, learned: Learned, languages: bool) needs { std.tasks.Tasks } {
+    if slots.len() == 1 {
+        pack_slot(mut slots[0], about, places, settings, learned, languages)
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut slots[..], 1, { (_chunk: u64, mut some: [Slot]) -> () =>
+        for item in mut some { pack_slot(mut item, about, places, settings, learned, languages) }
+    })
+}
+
+priv fn pack_slot(mut slot: Slot, about: rhumb_tile.Description, places: Places, settings: Settings, learned: Learned, languages: bool) {
+    let old = std.mem.replace(mut slot, Slot.Empty)
+    match old {
+        .Kept(ready) => {
+            let made = pack_ready(ready, learned, languages)
+            let _ = std.mem.replace(mut slot, match made {
+                .Ok(packed) => Slot.Done(packed),
+                .Err(why) => Slot.Bad(why),
+            })
+        }
+        .Work { piece, work } => {
+            let made = pack_fresh(about, places, settings, piece, move work, learned, languages)
+            let _ = std.mem.replace(mut slot, match made {
+                .Ok(packed) => Slot.Done(packed),
+                .Err(why) => Slot.Bad(why),
+            })
+        }
+        other => { let _ = std.mem.replace(mut slot, other) }
+    }
+}
+
+priv fn gather_work(about: rhumb_tile.Description, places: Places, settings: Settings, piece: rhumb_tile.Piece, move work: PieceWork) -> Result<Gathered, Unfit> {
+    let PieceWork { words, tiles, .. } = move work
+    let sorted = Tiles.sort(settings, words, move tiles) catch { Unfit { why } => return .Err(Unfit { why }) }
+    for place in places_needed(about, places, piece) {
+        if sorted.at(place) is .None { return .Err(Unfit { why: "a tile that a piece needs is missing" }) }
+    }
+    let streams = PieceStreams.gather(about, words, places, sorted, piece) catch { Unfit { why } => return .Err(Unfit { why }) }
+    .Ok(Gathered { streams, words })
+}
+
+priv fn ready_work(move gathered: Gathered) -> Result<ReadyPiece, Unfit> {
+    let Gathered { streams, words } = move gathered
+    let ready = streams.ready(words) catch { Unfit { why } => return .Err(Unfit { why }) }
+    .Ok(ready)
+}
+
+priv fn pack_ready(ready: ReadyPiece, learned: Learned, languages: bool) -> Result<PackedPiece, Unfit> {
+    let packed = ready.pack(learned, languages) catch { Unfit { why } => return .Err(Unfit { why }) }
+    .Ok(packed)
+}
+
+priv fn pack_fresh(about: rhumb_tile.Description, places: Places, settings: Settings, piece: rhumb_tile.Piece, move work: PieceWork, learned: Learned, languages: bool) -> Result<PackedPiece, Unfit> {
+    let gathered = match gather_work(about, places, settings, piece, move work) {
+        .Ok(g) => g,
+        .Err(why) => return .Err(why),
+    }
+    let ready = match ready_work(move gathered) {
+        .Ok(r) => r,
+        .Err(why) => return .Err(why),
+    }
+    pack_ready(ready, learned, languages)
+}

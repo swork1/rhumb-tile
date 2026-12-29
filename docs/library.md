@@ -9,11 +9,11 @@ In the `package.blood` of your program, with the commit you want to stay on in p
 ```blood
 deps: [
     Dep { name: "rhumb_tile", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "reader" }, caps: [] }
-    Dep { name: "rhumb_tile_writer", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "writer" }, caps: [] }
+    Dep { name: "rhumb_tile_writer", source: .Git { url: "https://github.com/swork1/rhumb-tile", rev: "COMMIT", path: "writer" }, caps: [.Scheduler] }
 ]
 ```
 
-Then run `blood pkg lock`. `caps: []` means that they cannot touch your files, the network, or anything else.
+Then run `blood pkg lock`. The writer needs `.Scheduler`, to use the processor cores; with only that, it cannot touch your files, the network, or anything else. Your package's own `caps` must include `.Scheduler` too, unless you leave `caps` out. The reader needs nothing, so `caps: []` means that it cannot touch your files, the network, or anything else either.
 
 ## Read a whole map
 
@@ -108,6 +108,34 @@ fn large_map(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words) -> Vec<u8> 
 - The first round learns the [tables](../SPEC.md#the-tables). In a map with more than 16,384 pieces it takes that many, spread over the map.
 - The writer keeps up to 64 MiB of the pieces that it counted. For those, `maker.needs` gives no tiles in the second round.
 - The file is `finished.start`, then the `drawing` of all pieces in the order of `finished.order`, then `other` of all of them, then `speech` of all of them.
+
+### Use all processor cores
+
+`count_all` and `pack_all` do the same work on several cores at once, in batches of about 2 MiB of tiles, and give the same bytes. Your program gives them the tiles of a piece as `PieceWork`: the words of its tiles, the tiles themselves, and how many bytes of tile data they took. `take` gets the number of the piece and the places that `maker.needs` lists for it. `put` gets every packed piece, in the order of the pieces, on the calling thread, so it can save each one right away:
+
+```blood
+fn large_map_on_all_cores(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words) -> Vec<u8> needs { std.tasks.Tasks } fails { rhumb_tile_writer.Unfit, rhumb_tile_writer.Failed } {
+    let settings = rhumb_tile_writer.Settings.whole(0, 14)
+    let maker = rhumb_tile_writer.MapMaker.new(settings, places)?
+    let counted: Result<(), rhumb_tile_writer.Unfit> = maker.count_all(
+        { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<rhumb_tile_writer.PieceWork, rhumb_tile_writer.Unfit> =>
+            .Ok(rhumb_tile_writer.PieceWork { words: words.clone(), tiles: read_tiles(places), bytes: 1 }) }
+    )?
+    let parts: Vec<rhumb_tile_writer.PackedPiece> = []
+    let packed: Result<(), rhumb_tile_writer.Unfit> = maker.pack_all(
+        { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<rhumb_tile_writer.PieceWork, rhumb_tile_writer.Unfit> =>
+            .Ok(rhumb_tile_writer.PieceWork { words: words.clone(), tiles: read_tiles(places), bytes: 1 }) },
+        { (_number: u64, piece: rhumb_tile_writer.PackedPiece) -> Result<(), rhumb_tile_writer.Unfit> => { parts.push(piece.clone()); .Ok(()) } },
+    )?
+    let finished = maker.finish()?
+    finished.start
+}
+```
+
+- A failure of a piece is a `Failed` with its `number` and `why`; `number` is `.None` when the map itself is wrong. An error of `take` comes back as your own error type.
+- `bytes` is how many bytes of tile data the piece's tiles came from, so that a batch stays small. Each `PieceWork` owns its `Words`; the example clones one to keep it short.
+- With no threads to give, `needs { std.tasks.Tasks }` is the only change: your program provides `std.tasks.PoolTasks`, or `std.tasks.Tasks.Deterministic` in tests.
+- These two start threads, so the writer dependency needs `.Scheduler`, as shown above. `write_map` and the older `MapMaker` methods start no threads, but the writer package still needs `.Scheduler` for your program to build.
 
 ## Settings
 

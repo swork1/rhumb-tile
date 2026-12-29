@@ -1,0 +1,277 @@
+namespace rhumb_tile_writer
+
+/// The tiles of one piece, with a copy of `words` for its texts.
+fn work_for(places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>, bytes: u64) -> Result<PieceWork, Unfit> {
+    let some: Vec<rhumb_tile.Tile> = []
+    for place in places { for t in tiles { if t.place == place { some.push(t.clone()) } } }
+    .Ok(PieceWork { words: words.clone(), tiles: some, bytes })
+}
+
+/// The bytes of a map made with the parallel methods, with `bytes` of tile bytes in each piece.
+fn made_on_all_cores(settings: Settings, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>, bytes: u64) -> Vec<u8> needs { std.tasks.Tasks } fails { Unfit, Failed } {
+    let maker = MapMaker.new(settings, [t.place for t in tiles])?
+    let counted: Result<(), Unfit> = maker.count_all(
+        { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, bytes) }
+    ) catch { Failed { number, why } => fail Failed { number, why } }
+    match counted { .Ok(_) => {}, .Err(Unfit { why }) => fail Unfit { why } }
+    let parts: Vec<PackedPiece> = []
+    let packed: Result<(), Unfit> = maker.pack_all(
+        { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, bytes) },
+        { (_number: u64, piece: PackedPiece) -> Result<(), Unfit> => { parts.push(piece.clone()); .Ok(()) } },
+    ) catch { Failed { number, why } => fail Failed { number, why } }
+    match packed { .Ok(_) => {}, .Err(Unfit { why }) => fail Unfit { why } }
+    let Finished { start, order } = maker.finish()?
+    for number in order { start.push_bytes(parts[number].drawing) }
+    for number in order { start.push_bytes(parts[number].other) }
+    for number in order { start.push_bytes(parts[number].speech) }
+    start
+}
+
+/// The bytes of a map made the old way, one piece at a time.
+fn made_singly(settings: Settings, words: rhumb_tile.Words, tiles: Vec<rhumb_tile.Tile>) -> Vec<u8> fails { Unfit } {
+    let maker = MapMaker.new(settings, [t.place for t in tiles])?
+    for number in maker.to_count() { maker.count(number, words, needed(maker, number, settings, words, tiles)?)? }
+    let packed: Vec<PackedPiece> = []
+    for number in 0..maker.len() { packed.push(maker.pack(number, words, needed(maker, number, settings, words, tiles)?)?) }
+    let Finished { start, order } = maker.finish()?
+    for number in order { start.push_bytes(packed[number].drawing) }
+    for number in order { start.push_bytes(packed[number].other) }
+    for number in order { start.push_bytes(packed[number].speech) }
+    start
+}
+
+/// What counting on all cores says went wrong, or "fine".
+fn count_failed(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> from {}) -> str needs { std.tasks.Tasks } {
+    try {
+        let counted: Result<(), Unfit> = maker.count_all(take)?
+        match counted { .Ok(_) => "fine", .Err(Unfit { why }) => why }
+    } catch { Failed { number, why } => if number == .Some(0) { why } else { "wrong piece" } }
+}
+
+/// What counting one piece at a time says went wrong, with the number of the piece, or "fine".
+fn count_singly(mut maker: MapMaker, settings: Settings, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> from {}) -> str {
+    for number in maker.to_count() {
+        let work = match take(number, maker.needs(number)) { .Ok(w) => w, .Err(e) => return "take: ${e.why}" }
+        let sorted = Tiles.sort(settings, work.words, work.tiles) catch { Unfit { why } => return "$number: $why" }
+        maker.count(number, work.words, sorted) catch { Unfit { why } => return "$number: $why" }
+    }
+    "fine"
+}
+
+/// What counting on all cores says went wrong, with the number of the piece, or "fine".
+fn count_all_said(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> from {}) -> str needs { std.tasks.Tasks } {
+    try {
+        let counted: Result<(), Unfit> = maker.count_all(take)?
+        match counted { .Ok(_) => "fine", .Err(Unfit { why }) => "take: $why" }
+    } catch {
+        Failed { number, why } => match number { .Some(n) => "$n: $why", .None => "map: $why" }
+    }
+}
+
+/// What packing on all cores says went wrong, or "fine".
+fn pack_failed(mut maker: MapMaker, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> from {}) -> str needs { std.tasks.Tasks } {
+    try {
+        let packed: Result<(), Unfit> = maker.pack_all(take, { (_number: u64, _piece: PackedPiece) -> Result<(), Unfit> => .Ok(()) })?
+        match packed { .Ok(_) => "fine", .Err(Unfit { why }) => why }
+    } catch { Failed { number, why } => if number == .Some(0) || number is .None { why } else { "wrong piece" } }
+}
+
+test "a map made on all cores is the same file" {
+    let words = rhumb_tile.Words.new()
+    let tiles = some_tiles(0, 4, mut words)
+    let settings = whole_with_languages(0, 4)
+    settings.lanes = 2
+    settings.lane_of = [LayerLane { layer: "water", lane: 1 }]
+    let old = made_singly(settings, words, tiles)?
+    // One core, then all, with a batch of every piece at once and a batch of one piece each.
+    for bytes in [1u64, 1 << 21, 1 << 30] {
+        let one: Vec<u8> = provide { std.tasks.Tasks.Deterministic } { made_on_all_cores(settings, words, tiles, bytes)? }
+        let all: Vec<u8> = provide { std.tasks.PoolTasks } { made_on_all_cores(settings, words, tiles, bytes)? }
+        assert one == old && all == old
+    }
+}
+
+test "an empty map is the same on all cores" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 5)
+    let old = made_singly(settings, words, [])?
+    let one: Vec<u8> = provide { std.tasks.Tasks.Deterministic } { made_on_all_cores(settings, words, [], 1)? }
+    let all: Vec<u8> = provide { std.tasks.PoolTasks } { made_on_all_cores(settings, words, [], 1)? }
+    assert one == old && all == old
+}
+
+test "a one-tile map is the same on all cores" {
+    let words = rhumb_tile.Words.new()
+    let tile = one_tile(rhumb_tile.Place { z: 0, x: 0, y: 0 }, 1, mut words)
+    let settings = Settings.whole(0, 0)
+    let old = made_singly(settings, words, [tile.clone()])?
+    let one: Vec<u8> = provide { std.tasks.Tasks.Deterministic } { made_on_all_cores(settings, words, [tile.clone()], 1)? }
+    let all: Vec<u8> = provide { std.tasks.PoolTasks } { made_on_all_cores(settings, words, [tile], 1)? }
+    assert one == old && all == old
+}
+
+test "with the version before, all cores give the same file" {
+    let words = rhumb_tile.Words.new()
+    let settings = whole_with_languages(0, 3)
+    let old = made_singly(settings, words, some_tiles(0, 3, mut words))?
+    let start: Vec<u8> = []
+    start.push_bytes(old[..rhumb_tile.FileHead.read(old)?.tables.end])
+    settings.before = .Some(start)
+    let changed = some_tiles(0, 3, mut words)
+    changed[5] = one_tile(changed[5].place, 9999, mut words)
+    // Nothing is counted when the tables are those of the version before.
+    let maker = MapMaker.new(settings, [t.place for t in changed])?
+    let counted: Result<(), Unfit> = provide { std.tasks.Tasks.Deterministic } {
+        maker.count_all({ (_number: u64, _places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => .Err(Unfit { why: "take was called" }) }) catch { Failed { number, why } => fail Failed { number, why } }
+    }
+    assert counted is .Ok(_)
+    let expected = made_singly(settings, words, changed)?
+    let one: Vec<u8> = provide { std.tasks.Tasks.Deterministic } { made_on_all_cores(settings, words, changed, 1)? }
+    let all: Vec<u8> = provide { std.tasks.PoolTasks } { made_on_all_cores(settings, words, changed, 1)? }
+    assert one == expected && all == expected
+}
+
+test "an error inside a worker is reported the same as before" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 0)
+    let place = rhumb_tile.Place { z: 0, x: 0, y: 0 }
+    let bad = one_tile(place, 1, mut words)
+    for i in 0..bad.layers[0].shapes.features.len() { bad.layers[0].shapes.features[i].kind = 2 }
+    for i in 0..bad.layers[0].shapes.parts.len() { bad.layers[0].shapes.parts[i].closed = true }
+    let maker = MapMaker.new(settings, [place])?
+    let sorted = Tiles.sort(settings, words, [bad.clone()])?
+    let said = try { maker.count(0, words, sorted)?; "fine" } catch { Unfit { why } => why }
+    assert said == "only the rings of areas can be closed"
+    let bads: Vec<rhumb_tile.Tile> = [bad]
+    let maker = MapMaker.new(settings, [place])?
+    assert (provide { std.tasks.Tasks.Deterministic } {
+        count_failed(mut maker, { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, bads, 1) })
+    }) == said
+    // A missing tile is reported the same way.
+    let maker = MapMaker.new(settings, [place])?
+    let said = try { maker.count(0, words, Tiles.sort(settings, words, [])?)?; "fine" } catch { Unfit { why } => why }
+    assert said == "a tile that a piece needs is missing"
+    let maker = MapMaker.new(settings, [place])?
+    assert (provide { std.tasks.PoolTasks } {
+        count_failed(mut maker, { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, [], 1) })
+    }) == said
+    // An error of `take` comes back as it is.
+    let maker = MapMaker.new(settings, [place])?
+    let got: Result<(), Unfit> = provide { std.tasks.Tasks.Deterministic } {
+        maker.count_all({ (_number: u64, _places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => .Err(Unfit { why: "from take" }) }) catch { Failed { number, why } => fail Failed { number, why } }
+    }
+    assert got == .Err(Unfit { why: "from take" })
+}
+
+/// The work for [[same_count_error]]: piece 0 gets `first`, piece 1 gets `second`, and later pieces get `goods`.
+fn count_work(number: u64, places: Vec<rhumb_tile.Place>, words: rhumb_tile.Words, first: Vec<rhumb_tile.Tile>, second: Vec<rhumb_tile.Tile>, goods: Vec<rhumb_tile.Tile>) -> Result<PieceWork, Unfit> {
+    if number == 0 { return work_for(places, words, first, 1) }
+    if number == 1 { return work_for(places, words, second, 1) }
+    work_for(places, words, goods, 1)
+}
+
+/// A one-feature tile at `place` whose property is the text of `word`.
+fn text_tile(place: rhumb_tile.Place, mut words: rhumb_tile.Words, word: u64) -> rhumb_tile.Tile {
+    let layer = plain_layer(words.number("roads"), 1)
+    layer.ids = [.None]
+    layer.columns.push(rhumb_tile.Columns { source: .Drawing, list: [rhumb_tile.Column { name: words.number("name"), cells: [.Text(word)] }] })
+    rhumb_tile.Tile { place, layers: [layer] }
+}
+
+/// Counts with `room` bytes left to keep pieces, one piece at a time and on all cores, checks that both say the same,
+/// and gives what they say.
+fn same_count_error(settings: Settings, places: Vec<rhumb_tile.Place>, room: u64, take: (u64, Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> from {}) -> str needs { std.tasks.Tasks } fails { Unfit } {
+    let maker = MapMaker.new(settings, places)?
+    maker.room = room
+    let singly = count_singly(mut maker, settings, take)
+    let maker = MapMaker.new(settings, places)?
+    maker.room = room
+    let all: str = count_all_said(mut maker, take)
+    assert all == singly
+    singly
+}
+
+test "count_all reports the same error as counting one at a time" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 1)
+    let z0 = rhumb_tile.Place { z: 0, x: 0, y: 0 }
+    let z1 = rhumb_tile.Place { z: 1, x: 0, y: 0 }
+    // A tile with more text than a piece can hold is gathered, then refused when the piece is made ready.
+    let bytes: Vec<u8> = Vec.filled(rhumb_tile.TEXT_BYTES_MOST - 1, 97)
+    let big = std.bytes.to_str(bytes)?
+    let word = words.number(big)
+    let long0: Vec<rhumb_tile.Tile> = [text_tile(z0, mut words, word)]
+    let long1: Vec<rhumb_tile.Tile> = [text_tile(z1, mut words, word)]
+    let good0: Vec<rhumb_tile.Tile> = [one_tile(z0, 2, mut words)]
+    let good1: Vec<rhumb_tile.Tile> = [one_tile(z1, 4, mut words)]
+    let goods: Vec<rhumb_tile.Tile> = [good0[0].clone(), good1[0].clone()]
+    let none: Vec<rhumb_tile.Tile> = []
+    let places: Vec<rhumb_tile.Place> = [z0, z1]
+    assert MapMaker.new(settings, places)?.len() >= 2
+    // Piece 0 cannot be made ready; piece 1 cannot be gathered. Both ways report piece 0 first.
+    assert (provide { std.tasks.PoolTasks } { same_count_error(settings, places.clone(), KEEP_MOST,
+        { (number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => count_work(number, places, words.clone(), long0.clone(), none.clone(), goods.clone()) }
+    )? }) == "0: a piece has more than 64 MiB of text"
+    // With no room left, neither way makes piece 0 ready, so its error is not reported; an error of gathering still is.
+    assert (provide { std.tasks.PoolTasks } { same_count_error(settings, places.clone(), 0,
+        { (number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => count_work(number, places, words.clone(), long0.clone(), none.clone(), goods.clone()) }
+    )? }) == "1: a tile that a piece needs is missing"
+    assert (provide { std.tasks.PoolTasks } { same_count_error(settings, places.clone(), 0,
+        { (number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => count_work(number, places, words.clone(), long0.clone(), good1.clone(), goods.clone()) }
+    )? }) == "fine"
+    // Room for one small piece: piece 0 does not fit, and then piece 1 is not made ready either.
+    assert (provide { std.tasks.PoolTasks } { same_count_error(settings, places.clone(), 1,
+        { (number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => count_work(number, places, words.clone(), good0.clone(), long1.clone(), goods.clone()) }
+    )? }) == "fine"
+}
+
+test "packing errors are reported the same as before" {
+    let words = rhumb_tile.Words.new()
+    let settings = Settings.whole(0, 0)
+    let place = rhumb_tile.Place { z: 0, x: 0, y: 0 }
+    let tiles: Vec<rhumb_tile.Tile> = [one_tile(place, 1, mut words)]
+    let maker = MapMaker.new(settings, [place])?
+    let said = try { let _ = maker.pack(0, words, Tiles.sort(settings, words, tiles.clone())?)?; "fine" } catch { Unfit { why } => why }
+    assert said == "some pieces are not counted yet"
+    let maker = MapMaker.new(settings, [place])?
+    assert (provide { std.tasks.Tasks.Deterministic } {
+        pack_failed(mut maker, { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, 1) })
+    }) == said
+    // A piece packed twice.
+    let maker = MapMaker.new(settings, [place])?
+    let counted: Result<(), Unfit> = provide { std.tasks.Tasks.Deterministic } {
+        maker.count_all({ (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, 1) }) catch { Failed { number, why } => fail Failed { number, why } }
+    }
+    match counted { .Ok(_) => {}, .Err(Unfit { why }) => fail Unfit { why } }
+    let parts: Vec<PackedPiece> = []
+    let packed: Result<(), Unfit> = provide { std.tasks.PoolTasks } {
+        maker.pack_all(
+            { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, 1) },
+            { (_number: u64, piece: PackedPiece) -> Result<(), Unfit> => { parts.push(piece.clone()); .Ok(()) } },
+        ) catch { Failed { number, why } => fail Failed { number, why } }
+    }
+    match packed { .Ok(_) => {}, .Err(Unfit { why }) => fail Unfit { why } }
+    let said = try { let _ = maker.pack(0, words, Tiles.sort(settings, words, tiles.clone())?)?; "fine" } catch { Unfit { why } => why }
+    assert said == "a piece is packed twice"
+    assert (provide { std.tasks.Tasks.Deterministic } {
+        pack_failed(mut maker, { (_number: u64, places: Vec<rhumb_tile.Place>) -> Result<PieceWork, Unfit> => work_for(places, words, tiles, 1) })
+    }) == said
+}
+
+test "a page larger than 16 MiB is still refused" {
+    let settings = Settings.whole(10, 10)
+    settings.languages = ["de"]
+    settings.splits = .Some([])
+    let places: Vec<rhumb_tile.Place> = []
+    for n in 0u64..700_000 { places.push(rhumb_tile.Place { z: 10, x: n % 1024, y: n / 1024 }) }
+    let maker = MapMaker.new(settings, places) catch { Unfit { why } => fail Unfit { why: "new: $why" } }
+    for i in 0..maker.len() { maker.sizes.list[i] = [1 << 44, 1 << 44, 1 << 44] }
+    maker.uncounted = 0
+    maker.unpacked = 0
+    let said = try { let _ = maker.finish()?; "fine" } catch { Unfit { why } => why }
+    assert said == "a page is larger than 16 MiB; split at more zooms"
+}
+
+
+
+
